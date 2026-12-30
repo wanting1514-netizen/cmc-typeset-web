@@ -36,7 +36,53 @@
     { pattern: /和、|、和|、及|、与|、或|、以及/g, replace: null, action: "comment", message: "顿号通常不与“和/及/与/或/以及”连用，请核对" },
     { pattern: /《[^》]*《[^》]*》/g, replace: null, action: "comment", message: "书名号嵌套时内层应使用单书名号〈〉" },
     { pattern: /……[。]/g, replace: "……", action: "comment", message: "GB/T 15834：省略号后一般不再加句号，请核对" },
-    { pattern: /蔵腑|藏腑/g, replace: null, action: "comment", message: "现代行文规范为“脏腑”（如系古籍原文请保留）" }
+    { pattern: /蔵腑|藏腑/g, replace: null, action: "comment", message: "现代行文规范为“脏腑”（如系古籍原文请保留）" },
+    // 编辑部《常见错字和术语表》并入规则（药名/古籍仅提醒，不自动改字）
+    { pattern: /针炙/g, replace: "针灸", action: "revise", message: "错别字：“针炙”应为“针灸”（古籍/人名除外）" },
+    { pattern: /布署/g, replace: "部署", action: "revise", message: "规范用字：“布署”应为“部署”" },
+    { pattern: /寒喧/g, replace: "寒暄", action: "revise", message: "规范用字：“寒喧”应为“寒暄”" },
+    { pattern: /证侯/g, replace: "证候", action: "comment", message: "易错词：“证侯”建议改为“证候”（古籍版刻原文照录除外）" },
+    { pattern: /脉像/g, replace: "脉象", action: "comment", message: "易错词：“脉像”建议改为“脉象”（古书引文除外）" },
+    { pattern: /付子|付片/g, replace: null, action: "comment", message: "药名核对：“付子/付片”疑为“附子/附片”（药名属保护内容，仅提醒不自动改）" },
+    { pattern: /既使/g, replace: "即使", action: "comment", message: "易错词：表示假设时应为“即使”，请核对" },
+    { pattern: /痹症|痹病/g, replace: "痹证", action: "comment", message: "国标规范病名建议用“痹证”（引古书原文保留）" },
+    { pattern: /辩证论治|辨症论治/g, replace: "辨证论治", action: "comment", message: "规范中医词建议用“辨证论治”（哲学“辩证法”除外）" },
+    { pattern: /黃耆/g, replace: "黄芪", action: "comment", message: "《中国药典》现代论述规范为“黄芪”（古籍原话保留“黃耆”）" },
+    { pattern: /其它/g, replace: "其他", action: "comment", message: "出版用字习惯：现代白话句一般用“其他”，请核对" },
+    { pattern: /新冠病毒肺炎/g, replace: "新型冠状病毒感染", action: "comment", message: "2023年后现行规范名称为“新型冠状病毒感染”（历史文献原话保留）" }
+  ];
+
+  // 中文编校红线（源自《不能用和要慎用的词》：绝不自动改，一律标红批注提醒编辑人工把关）
+  const ZH_REDLINE_RULES = [
+    {
+      pattern: /疗效最佳|最先进制法|最高技术|根治|彻底治愈|药到病除|100%有效|安全预防|安全无副作用|无任何毒副作用|药之王|国家级新药|祖传秘方|神效/g,
+      message: "[编校红线·夸大疗效] 禁用/慎用绝对化或疗效保证表述（如为古籍原话请保留并注明出处），请人工把关。"
+    },
+    {
+      pattern: /中港|中澳|内港|内澳|两岸三地|两岸四地|中、港、台|台湾政府|台湾总统|总统府|行政院|立法院|国立台湾大学|台湾金门县|台湾离岛|台语|两岸华语|台湾原住民|荷治|日治|福摩萨|福尔摩莎|尖阁群岛|斯普拉特利群岛|东突厥斯坦|北朝鲜|前苏联/g,
+      message: "[编校红线·涉港澳台/主权/称谓] 请按新华社禁用词和慎用词规范人工核查并改写（严禁自动替换）。"
+    },
+    {
+      pattern: /蒙族|维族|鲜族|蒙古大夫|残废人|瞎子|聋子|弱智|呆子/g,
+      message: "[编校红线·民族/社会称谓] 请核对规范全称或礼貌用语（如蒙古族/维吾尔族/朝鲜族/残疾人/盲人/聋人等）。"
+    }
+  ];
+
+  // 英文编校红线（源自《不能用和要慎用的词》与《PAP单篇上线责编审校表》：绝不自动改，一律批注人工把关）
+  const EN_REDLINE_RULES = [
+    {
+      pattern: /\b(?:Republic of China|Republic of Taiwan|National Science Council of Taiwan|Executive Yuan,\s*Taiwan|National Taiwan University|National\s+[A-Za-z\s]{1,35}\s+University[,\s]+Taiwan|North Korea)\b/gi,
+      message: "[Editorial Redline] Sovereignty/Taiwan/country naming issue per editorial guidelines & PAP checklist. Editor must review manually (do NOT auto-replace)."
+    },
+    {
+      pattern: /\bmainland China\b/gi,
+      message: "[Editorial Redline] Per PAP checklist, avoid using 'mainland China'; review context and confirm standard phrasing manually."
+    },
+    {
+      pattern: /\bChinese mainland\b/gi,
+      skipIfParaHas: /Taiwan/i,
+      message: "[Editorial Redline] Per PAP checklist, do not use 'Chinese mainland' when Taiwan is not mentioned in the context."
+    }
   ];
 
   // 英文版药材药用部位拉丁名（用于检测与重排药典拉丁名语序，如 Pinelliae Rhizoma -> Rhizoma Pinelliae）
@@ -237,7 +283,7 @@
       pgMar: { top: 1417, bottom: 1304, left: 1304, right: 1304, header: 851, footer: 992, gutter: 0 }
     },
     en: {
-      name: "Chinese Medicine and Culture (英文版 · 已出版样刊 PDF)",
+      name: "Chinese Medicine and Culture (英文版 · 终稿单栏版式)",
       asciiFont: "Times New Roman",
       headingAsciiFont: "Arial",
       bodyEastAsia: "宋体",
@@ -270,8 +316,7 @@
       tableTopPt: 1.25,
       tableMidPt: 0.75,
       tableBottomPt: 1.25,
-      cols: 2,
-      colSpace: 260,
+      cols: 1,                 // 终稿单栏版式（不做双栏，彻底杜绝分节断页）
       pgSz: { w: 12240, h: 16200 }, // 21.59 x 28.57 cm
       pgMar: { top: 1200, bottom: 1300, left: 1134, right: 1134, header: 680, footer: 720, gutter: 0 }
     }
@@ -347,7 +392,9 @@
     EN_ACUPOINT_CODE_RE,
     EN_FORMULA_SUFFIX_RE,
     ZH_CONFUSABLE_RULES,
+    ZH_REDLINE_RULES,
     EN_TERM_RULES,
+    EN_REDLINE_RULES,
     SPECS,
     getSpec,
     buildProtectedMask,

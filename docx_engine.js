@@ -655,6 +655,29 @@
           if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
         }
       }
+      // 编辑部红线词表（只标红批注提醒，严禁自动替换）
+      if (rules.ZH_REDLINE_RULES) {
+        for (const rule of rules.ZH_REDLINE_RULES) {
+          rule.pattern.lastIndex = 0;
+          let m;
+          while ((m = rule.pattern.exec(text)) !== null) {
+            const ctx = snippetAround(text, m.index, m.index + m[0].length);
+            addIssue({
+              category: "term",
+              action: "comment",
+              paraIdx: pIdx,
+              start: null,
+              end: null,
+              found: m[0],
+              suggest: "人工把关（不自动替换）",
+              before: ctx.before,
+              after: ctx.after,
+              message: rule.message
+            });
+            if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
+          }
+        }
+      }
     } else {
       for (const rule of rules.EN_TERM_RULES) {
         rule.pattern.lastIndex = 0;
@@ -675,6 +698,121 @@
           });
           if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
         }
+      }
+      // 英文编校红线（PAP 责编审校表 + 禁用词表：只批注不自动替换）
+      if (rules.EN_REDLINE_RULES) {
+        for (const rule of rules.EN_REDLINE_RULES) {
+          if (rule.skipIfParaHas && rule.skipIfParaHas.test(text)) continue;
+          rule.pattern.lastIndex = 0;
+          let m;
+          while ((m = rule.pattern.exec(text)) !== null) {
+            const ctx = snippetAround(text, m.index, m.index + m[0].length);
+            addIssue({
+              category: "term",
+              action: "comment",
+              paraIdx: pIdx,
+              start: null,
+              end: null,
+              found: m[0],
+              suggest: "人工把关（不自动替换）",
+              before: ctx.before,
+              after: ctx.after,
+              message: rule.message
+            });
+            if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
+          }
+        }
+      }
+    }
+    // FMT-004：阿拉伯数字与计量单位间补 1 个半角空格（不触碰 % / ℃ / URL / DOI）
+    const mask = rules.buildProtectedMask ? rules.buildProtectedMask(text) : [];
+    const unitSpaceRe = /(\d)(mg|mL|min|kg|cm|mm|μg|μm|mmol|kPa)\b/g;
+    let um;
+    while ((um = unitSpaceRe.exec(text)) !== null) {
+      if (mask[um.index] || mask[um.index + 1]) continue;
+      const ctx = snippetAround(text, um.index, um.index + um[0].length);
+      addIssue({
+        category: "punct",
+        action: "revise",
+        paraIdx: pIdx,
+        start: um.index,
+        end: um.index + um[0].length,
+        found: um[0],
+        suggest: `${um[1]} ${um[2]}`,
+        before: ctx.before,
+        after: ctx.after,
+        message: `量与单位规范（FMT-004）：数字与计量单位之间应留 1 个半角空格（${um[0]} → ${um[1]} ${um[2]}；不改动数值与单位本身）。`
+      });
+    }
+  }
+
+  // 全文用词一致性检查（源自编辑部《常见错字和术语表》）
+  function scanDocConsistency(paragraphs, edition, addIssue) {
+    const texts = paragraphs.map(getParagraphText);
+    const full = texts.join("\n");
+    if (edition === "zh") {
+      if (full.includes("气血两亏") && full.includes("气血两虚")) {
+        const idx = texts.findIndex((t) => t.includes("气血两亏"));
+        addIssue({
+          category: "term",
+          action: "comment",
+          paraIdx: idx >= 0 ? idx : 0,
+          found: "气血两亏 / 气血两虚",
+          suggest: "全文统一（国标常用“气血两虚”）",
+          before: "",
+          after: "",
+          message: "全文一致性提示：同时出现“气血两亏”与“气血两虚”，建议统一写法（中医证候国标常用“气血两虚”）。"
+        });
+      }
+      if (full.includes("湿热下注症") && full.includes("湿热下注证")) {
+        const idx = texts.findIndex((t) => t.includes("湿热下注症"));
+        addIssue({
+          category: "term",
+          action: "comment",
+          paraIdx: idx >= 0 ? idx : 0,
+          found: "湿热下注症 / 湿热下注证",
+          suggest: "区分证候（证）与症状（症）",
+          before: "",
+          after: "",
+          message: "全文一致性提示：同时出现“湿热下注症”与“湿热下注证”，请结合语境核对（证候用“证”，症状用“症”）。"
+        });
+      }
+    } else {
+      // 跳过引号内直引与参考文献后检查 meridian / channel 混用与世纪连字符混用
+      let bodyOnly = "";
+      let firstChannelIdx = -1;
+      let firstCentIdx = -1;
+      for (let i = 0; i < texts.length; i++) {
+        const t = texts[i].trim();
+        if (/^References?\s*$/i.test(t)) break;
+        const stripped = t.replace(/["“][^"”]*["”]/g, " ");
+        bodyOnly += stripped + "\n";
+        if (firstChannelIdx === -1 && /\bchannel\b/i.test(stripped)) firstChannelIdx = i;
+        if (firstCentIdx === -1 && /\b\d{1,2}(?:st|nd|rd|th)-century\b/i.test(stripped)) firstCentIdx = i;
+      }
+      if (/\bmeridians?\b/i.test(bodyOnly) && /\bchannels?\b/i.test(bodyOnly)) {
+        addIssue({
+          category: "term",
+          action: "comment",
+          paraIdx: firstChannelIdx >= 0 ? firstChannelIdx : 0,
+          found: "meridian / channel",
+          suggest: "全文统一（WHO 2022 多用 meridian）",
+          before: "",
+          after: "",
+          message: "英文刊一致性提示：正文同时出现 meridian 与 channel（直引原文除外），建议全文统一（WHO 2022 标准多用 meridian）。"
+        });
+      }
+      if (/\b\d{1,2}(?:st|nd|rd|th)\s+century\b/i.test(bodyOnly) && /\b\d{1,2}(?:st|nd|rd|th)-century\b/i.test(bodyOnly)) {
+        addIssue({
+          category: "term",
+          action: "comment",
+          paraIdx: firstCentIdx >= 0 ? firstCentIdx : 0,
+          found: "XXth century / XXth-century",
+          suggest: "名词前作定语加连字符，单讲时间不加",
+          before: "",
+          after: "",
+          message: "英文刊一致性提示：文中同时出现不带与带连字符的世纪写法，请核对句法位置（如 in the 18th century vs. 18th-century text）。"
+        });
       }
     }
   }
@@ -3316,6 +3454,87 @@
           message: "检测到英文版尾注参考文献含中文字符，按官方要求非英文文献须提供“英译标题 (中文原题). …… Chinese.”。"
         });
       }
+      // PAP 单篇上线责编审校表定量检查（仅批注提醒，绝不篡改作者内容）
+      const enTitleIdx = texts.findIndex((t) => /[A-Za-z]{3,}/.test(t.trim()) && t.trim().length > 0 && t.trim().length <= 320);
+      if (enTitleIdx !== -1) {
+        const titleRaw = texts[enTitleIdx].replace(/[\u4e00-\u9fff].*$/, "").trim();
+        const titleWords = (titleRaw.match(/[A-Za-z0-9]+(?:[-'’][A-Za-z0-9]+)*/g) || []).length;
+        if (titleWords > 15) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: enTitleIdx,
+            found: `英文标题 ${titleWords} 词`,
+            suggest: "建议控制在 15 词以内",
+            before: titleRaw.slice(0, 36),
+            after: titleRaw.length > 36 ? "…" : "",
+            message: `PAP 责编审校表建议英文标题简洁、小于 15 个单词，当前约 ${titleWords} 词，请责编核对。`
+          });
+        }
+      }
+      const enAbsIdx = texts.findIndex((t) => /^(?:\[|【)?\s*Abstract\b/i.test(t.trim()));
+      if (enAbsIdx !== -1) {
+        let absBody = texts[enAbsIdx].replace(/^\s*(?:\[|【)?\s*Abstract\s*(?:\]|】)?\s*[:：.]?\s*/i, "").trim();
+        // 兼容 Abstract 独占一行、正文在下一段的情况（如 CMC109.docx）
+        if (!absBody && enAbsIdx + 1 < texts.length) absBody = texts[enAbsIdx + 1].trim();
+        const absWords = (absBody.match(/[A-Za-z0-9]+(?:[-'’][A-Za-z0-9]+)*/g) || []).length;
+        if (absWords >= 30 && (absWords < 200 || absWords > 300)) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: enAbsIdx,
+            found: `英文摘要 ${absWords} 词`,
+            suggest: "200–300 词",
+            before: absBody.slice(0, 32),
+            after: absBody.length > 32 ? "…" : "",
+            message: `PAP 责编审校表建议英文摘要控制在 200–300 词，当前约 ${absWords} 词，请核对。`
+          });
+        }
+      }
+      const enKwIdx = texts.findIndex((t) => /^(?:\[|【)?\s*Keywords?\s*(?:\]|】)?\s*[:：]/i.test(t.trim()));
+      if (enKwIdx !== -1) {
+        const kwBody = texts[enKwIdx].replace(/^\s*(?:\[|【)?\s*Keywords?\s*(?:\]|】)?\s*[:：]\s*/i, "").trim();
+        const kwList = kwBody.split(/[;；]+/).map((s) => s.trim()).filter(Boolean);
+        if (kwList.length > 0 && (kwList.length < 5 || kwList.length > 8)) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: enKwIdx,
+            found: `英文关键词 ${kwList.length} 个`,
+            suggest: "5–8 个",
+            before: kwBody.slice(0, 36),
+            after: kwBody.length > 36 ? "…" : "",
+            message: `PAP 责编审校表建议英文关键词 5–8 个，当前识别到 ${kwList.length} 个，请核对。`
+          });
+        }
+      }
+      const fundIdx = texts.findIndex((t) => /^Funding\s*$/i.test(t.trim()));
+      if (fundIdx !== -1 && fundIdx + 1 < texts.length) {
+        const fundLines = [];
+        for (let fi = fundIdx + 1; fi < Math.min(texts.length, fundIdx + 6); fi++) {
+          const ft = texts[fi].trim();
+          if (/^(?:Ethical\s+approval|Author\s+contributions?|Declaration\s+of\s+generative|Conflicts?\s+of\s+interest|Acknowledgments?|References?)\s*$/i.test(ft)) break;
+          if (ft) fundLines.push(ft);
+        }
+        const fundText = fundLines.join(" ");
+        const grantNos = new Set(
+          (fundText.match(/\b(?:No\.?\s*)?(?:[A-Z0-9]{2,}[-/][A-Z0-9]+|(?=[A-Z0-9]*\d)[A-Z0-9]{6,12})\b/gi) || [])
+            .map((x) => x.replace(/^(?:No\.?\s*)|\s+/gi, "").toLowerCase())
+            .filter((x) => /\d/.test(x))
+        );
+        if (grantNos.size > 3) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: fundIdx,
+            found: `基金编号 ${grantNos.size} 个`,
+            suggest: "不超过 3 个",
+            before: fundText.slice(0, 40),
+            after: "…",
+            message: `PAP 责编审校表规定基金项目不超过 3 个，当前检测到 ${grantNos.size} 个疑似项目编号，请核对。`
+          });
+        }
+      }
     }
 
     return {
@@ -3484,6 +3703,11 @@
       }
       if (options.words && !isRefLine) scanParagraphWords(text, pIdx, edition, rules, addIssue);
     });
+
+    // 全文用词一致性检查（编辑部《常见错字和术语表》）
+    if (options.words) {
+      scanDocConsistency(paragraphs, edition, addIssue);
+    }
 
     // 英文版内容规则扫描：五类术语三语境校验 + 全角标点/括号空格/Fig/Table/Note/ORCID 核对
     if (edition === "en") {
@@ -4543,17 +4767,13 @@
       }
       applyPageSetup(xmlDoc, body, spec);
 
-      // 英文版已出版样刊 PDF：
-      // 1) 将作者与 Abstract 之间的单位/通信作者/ORCID 以及 Section 1 内既有脚注全部迁入首页专属页脚 (footer_cmc_first.xml, <w:titlePg/>)，
-      //    彻底消除 Section 1 脚注导致 Word/WPS 在 1→2 栏连续分节处强制断页到第 2 页的问题！
-      // 2) 若全文/页脚仍缺 ORCID，自动以原生 <w:ins> 写入首页页脚并批注作者补全。
-      // 3) 正确设置 hdrSect（单栏 + titlePg + first footer，无 w:type）与 bodySect（type="continuous" + 双栏 + default footer，无 titlePg）。
+      // 英文版终稿单栏版式（不做双栏，彻底杜绝分节断页）：
+      // 1) 作者与 Abstract 之间的单位/通信作者/ORCID 迁入原生 word/footnotes.xml（Arial 8 pt）；
+      // 2) 保留原稿既有首页脚注（如 PAP_格式.docx 的 fn id="0"），统一 8 pt；
+      // 3) 若仍缺 ORCID，以原生 <w:ins> 在首页脚注补入标准占位并批注作者补全；
+      // 4) 移除任何旧版 Keywords 处分节符与空段/硬分页符，统一单栏 body/sectPr（cols=1，无 w:type）。
       if (edition === "en") {
         const splitAnchor = enKeywordsPara || enAbstractPara;
-        const firstFooterLines = []; // { text, isIns }
-        let movedBodyMetaCount = 0;
-        let movedFnCount = 0;
-
         const getTopPs = () => {
           const arr = [];
           for (let i = 0; i < body.childNodes.length; i++) {
@@ -4563,7 +4783,8 @@
           return arr;
         };
 
-        // 1a. 收集作者与 Abstract 之间的单位/通信作者/ORCID 段落
+        const bodyMetaLines = [];
+        let movedBodyMetaCount = 0;
         if (enAuthorPara && enAbstractPara) {
           const topKids = getTopPs();
           const aIdx = topKids.indexOf(enAuthorPara);
@@ -4578,7 +4799,7 @@
                 continue;
               }
               metaNodes.push(topKids[k]);
-              firstFooterLines.push({ text: mt, isIns: false });
+              bodyMetaLines.push(mt);
             }
             for (const enNode of emptyBetweenNodes) {
               if (enNode.parentNode) enNode.parentNode.removeChild(enNode);
@@ -4590,140 +4811,124 @@
           }
         }
 
-        // 1b. 提取并移除 Section 1（直至 Keywords/Abstract）内所有 <w:footnoteReference>，避免 Word 因 Section 1 脚注强制断页
-        const topNow = getTopPs();
-        const anchorIdx = splitAnchor ? topNow.indexOf(splitAnchor) : Math.min(topNow.length - 1, 5);
-        const sec1Paras = anchorIdx >= 0 ? topNow.slice(0, anchorIdx + 1) : [];
-        const sec1FnIds = new Set();
-        const sec1FnRefs = [];
-        for (const sp of sec1Paras) {
-          const refs = sp.getElementsByTagNameNS(W_NS, "footnoteReference");
-          for (let ri = 0; ri < refs.length; ri++) {
-            const refEl = refs[ri];
-            const fid = refEl.getAttributeNS(W_NS, "id") || refEl.getAttribute("w:id") || "";
-            if (fid !== "") sec1FnIds.add(fid);
-            sec1FnRefs.push(refEl);
+        const fnStyle = {
+          asciiFont: spec.headingAsciiFont || "Arial",
+          eastAsiaFont: "宋体",
+          sizePt: spec.footnoteSizePt || 8,
+          lineSpacing: 220
+        };
+        const anchorP = enAuthorPara || getTopPs().find((p) => getParagraphText(p).trim());
+        let fnTouched = false;
+        let fnDocRef = null;
+        let nextFnIdRef = 1;
+        if (movedBodyMetaCount > 0 && anchorP) {
+          const ensured = await ensureFootnotePart(zip);
+          fnDocRef = ensured.fnDoc;
+          nextFnIdRef = ensured.nextFnId;
+          const fnEl = wEl(fnDocRef, "footnote");
+          fnEl.setAttributeNS(W_NS, "w:id", String(nextFnIdRef++));
+          for (const line of bodyMetaLines) {
+            fnEl.appendChild(makeFootnotePara(fnDocRef, line, fnStyle, null));
           }
-        }
-        if (sec1FnIds.size > 0 && zip.file("word/footnotes.xml")) {
-          const fnDoc = parseXml(await zip.file("word/footnotes.xml").async("string"));
-          const fns = fnDoc.getElementsByTagNameNS(W_NS, "footnote");
-          const toRemove = [];
-          for (let fi = 0; fi < fns.length; fi++) {
-            const fnEl = fns[fi];
-            const fType = fnEl.getAttributeNS(W_NS, "type") || fnEl.getAttribute("w:type") || "";
-            if (fType === "separator" || fType === "continuationSeparator") continue;
-            const fid = fnEl.getAttributeNS(W_NS, "id") || fnEl.getAttribute("w:id") || "";
-            if (!sec1FnIds.has(fid)) continue;
-            const fnPs = fnEl.getElementsByTagNameNS(W_NS, "p");
-            for (let pi = 0; pi < fnPs.length; pi++) {
-              const ft = getParagraphText(fnPs[pi]).trim();
-              if (ft) {
-                firstFooterLines.push({ text: ft, isIns: false });
-              }
-            }
-            toRemove.push(fnEl);
-          }
-          for (const fnEl of toRemove) {
-            if (fnEl.parentNode) fnEl.parentNode.removeChild(fnEl);
-            movedFnCount++;
-          }
-          if (movedFnCount > 0) {
-            zip.file("word/footnotes.xml", serializeXml(fnDoc));
-          }
-        }
-        // 移除 Section 1 内的 <w:footnoteReference>（若所在 <w:r> 已空则整 run 移除）
-        for (const refEl of sec1FnRefs) {
-          const runParent = refEl.parentNode;
-          if (!runParent) continue;
-          runParent.removeChild(refEl);
-          const hasContent =
-            runParent.getElementsByTagNameNS(W_NS, "t").length > 0 ||
-            runParent.getElementsByTagNameNS(W_NS, "tab").length > 0 ||
-            runParent.getElementsByTagNameNS(W_NS, "br").length > 0 ||
-            runParent.getElementsByTagNameNS(W_NS, "drawing").length > 0;
-          if (!hasContent && runParent.parentNode) {
-            runParent.parentNode.removeChild(runParent);
+          fnDocRef.documentElement.appendChild(fnEl);
+          attachFootnoteRef(xmlDoc, anchorP, Number(fnEl.getAttributeNS(W_NS, "id")));
+          fnTouched = true;
+          if (options.comments) {
+            addCommentToParagraph(
+              xmlDoc,
+              anchorP,
+              commentId++,
+              `已将作者单位/通信作者信息（${movedBodyMetaCount} 行）移入首页脚注（8 pt，终稿单栏版式）。`,
+              commentStore
+            );
           }
         }
 
-        // 1c. 若仍缺少 ORCID，在首页专属页脚补入标准占位（原生 <w:ins>）
+        // 若全文、脚注及页脚均缺 ORCID，在首页脚注以原生 <w:ins> 自动补入标准格式
         const bodyTxtNow = getTopPs().map(getParagraphText).join("\n");
-        const remFnTxt = zip.file("word/footnotes.xml")
-          ? getParagraphText(parseXml(await zip.file("word/footnotes.xml").async("string")).documentElement)
-          : "";
+        const fnXmlEntry = zip.file("word/footnotes.xml");
+        if (!fnDocRef && fnXmlEntry) {
+          fnDocRef = parseXml(await fnXmlEntry.async("string"));
+        }
+        const existingFnTxt = fnDocRef ? getParagraphText(fnDocRef.documentElement) : "";
         const existingFooterPaths = Object.keys(zip.files).filter((p) => /^word\/footer[^/]*\.xml$/i.test(p));
         const existingFooterTxt = (
           await Promise.all(existingFooterPaths.map((fp) => extractXmlText(zip, fp)))
         ).join("\n");
-        const combinedForOrcid = [
-          bodyTxtNow,
-          remFnTxt,
-          existingFooterTxt,
-          firstFooterLines.map((x) => x.text).join("\n")
-        ].join("\n");
-        let addedOrcidIns = false;
-        if (!/ORCID/i.test(combinedForOrcid)) {
-          const hasAuthorLine = firstFooterLines.some((l) => /(?:First|Corresponding)\s+author/i.test(l.text));
-          const placeholderLines = hasAuthorLine
-            ? ["ORCID: [0000-0000-0000-0000]"]
-            : [
-                ...(firstFooterLines.length === 0 ? ["1 [Department, Institution, City Postcode, Country]"] : []),
-                "First author: [SURNAME Given], [Title], E-mail: [Please fill in]",
-                "ORCID: [0000-0000-0000-0000]",
-                "✉ Corresponding author: [SURNAME Given], [Title], E-mail: [Please fill in]",
-                "ORCID: [0000-0000-0000-0000]"
-              ];
-          for (const ln of placeholderLines) firstFooterLines.push({ text: ln, isIns: true });
-          addedOrcidIns = true;
-          suppressedAutoLabels.add("ORCID");
-        }
-
-        // 1d. 写入 word/footer_cmc_first.xml（若有任何内容）
-        let firstFooterRid = null;
-        if (firstFooterLines.length > 0) {
-          firstFooterRid = await writeEnFirstPageFooter(
-            zip,
-            xmlDoc,
-            firstFooterLines,
-            spec,
-            revIdObj,
-            author,
-            dateIso
-          );
-          const anchorForComment = enAuthorPara || topNow[0];
-          if (anchorForComment && options.comments) {
-            if (movedBodyMetaCount > 0 || movedFnCount > 0) {
-              addCommentToParagraph(
-                xmlDoc,
-                anchorForComment,
-                commentId++,
-                `已将作者单位/通信作者信息（正文 ${movedBodyMetaCount} 行、原首页脚注 ${movedFnCount} 条）移入首页专属页脚（8 pt，titlePg），避免 Word 在 1→2 栏连续分节处强制断页。`,
-                commentStore
+        if (!/ORCID/i.test([bodyTxtNow, existingFnTxt, existingFooterTxt].join("\n")) && anchorP) {
+          if (!fnDocRef) {
+            const ensured = await ensureFootnotePart(zip);
+            fnDocRef = ensured.fnDoc;
+            nextFnIdRef = ensured.nextFnId;
+          } else {
+            const exNotes = fnDocRef.getElementsByTagNameNS(W_NS, "footnote");
+            nextFnIdRef = 1;
+            for (let i = 0; i < exNotes.length; i++) {
+              const nid = parseInt(
+                exNotes[i].getAttributeNS(W_NS, "id") || exNotes[i].getAttribute("w:id") || "0",
+                10
               );
-            }
-            if (addedOrcidIns) {
-              addCommentToParagraph(
-                xmlDoc,
-                anchorForComment,
-                commentId++,
-                "已按已出版 PDF 标准在首页专属页脚自动补入第一作者/通信作者及 ORCID 格式（8 pt），请作者据实补全（可至 www.orcid.org 免费注册）。",
-                commentStore
-              );
+              if (!Number.isNaN(nid) && nid >= nextFnIdRef) nextFnIdRef = nid + 1;
             }
           }
+          const existingFirst = findFirstContentFootnote(fnDocRef);
+          const insMeta = { revIdObj, author, dateIso };
+          if (existingFirst) {
+            const exText = getParagraphText(existingFirst);
+            const linesToAdd = /(?:First|Corresponding)\s+author/i.test(exText)
+              ? ["ORCID: [0000-0000-0000-0000]"]
+              : [
+                  "First author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+                  "ORCID: [0000-0000-0000-0000]",
+                  "✉ Corresponding author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+                  "ORCID: [0000-0000-0000-0000]"
+                ];
+            for (const ln of linesToAdd) existingFirst.appendChild(makeFootnotePara(fnDocRef, ln, fnStyle, insMeta));
+          } else {
+            const fnEl = wEl(fnDocRef, "footnote");
+            fnEl.setAttributeNS(W_NS, "w:id", String(nextFnIdRef));
+            const linesToAdd = [
+              "1 [Department, Institution, City Postcode, Country]",
+              "First author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+              "ORCID: [0000-0000-0000-0000]",
+              "✉ Corresponding author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+              "ORCID: [0000-0000-0000-0000]"
+            ];
+            for (const ln of linesToAdd) fnEl.appendChild(makeFootnotePara(fnDocRef, ln, fnStyle, insMeta));
+            fnDocRef.documentElement.appendChild(fnEl);
+            attachFootnoteRef(xmlDoc, anchorP, nextFnIdRef);
+          }
+          fnTouched = true;
+          suppressedAutoLabels.add("ORCID");
+          if (options.comments) {
+            addCommentToParagraph(
+              xmlDoc,
+              anchorP,
+              commentId++,
+              "已按标准格式在首页脚注自动补入第一作者/通信作者及 ORCID（8 pt），请作者据实补全（可至 www.orcid.org 免费注册）。",
+              commentStore
+            );
+          }
+        }
+        if (fnTouched && fnDocRef) {
+          zip.file("word/footnotes.xml", serializeXml(fnDocRef));
         }
 
-        // 2. 配置 Section 1（单栏通栏 + 首页专属页脚，无 w:type）与 Section 2（type="continuous" + 双栏，无 titlePg）
+        // 清理任何段落内嵌的旧版 sectPr（确保单栏全文只有一个 body/sectPr，绝无分节断页）
+        const allPPrSects = body.getElementsByTagNameNS(W_NS, "pPr");
+        for (let si = 0; si < allPPrSects.length; si++) {
+          const innerSect = wFirst(allPPrSects[si], "sectPr");
+          if (innerSect) allPPrSects[si].removeChild(innerSect);
+        }
+
+        // 清理 Keywords/Abstract 与首段正文之间的分页属性、空段与硬分页符
         if (splitAnchor && !isInsideTableCell(splitAnchor)) {
-          // 清理 splitAnchor 上的分页相关属性，防止把双栏正文推至第 2 页
           const kwPpr = getOrCreateChild(xmlDoc, splitAnchor, "pPr", true);
           const oldKn = wFirst(kwPpr, "keepNext");
           if (oldKn) kwPpr.removeChild(oldKn);
           const oldPb = wFirst(kwPpr, "pageBreakBefore");
           if (oldPb) kwPpr.removeChild(oldPb);
 
-          // 清理 splitAnchor 之后到首个非空正文段之间的空段、pageBreakBefore 与硬分页符 <w:br w:type="page"/>
           let sib = splitAnchor.nextSibling;
           while (sib) {
             const nextSib = sib.nextSibling;
@@ -4732,12 +4937,12 @@
               const hasImg =
                 sib.getElementsByTagNameNS(W_NS, "drawing").length > 0 ||
                 sib.getElementsByTagNameNS(W_NS, "pict").length > 0;
-              const sibPpr = wFirst(sib, "pPr");
-              if (!sibTxt && !hasImg && !(sibPpr && wFirst(sibPpr, "sectPr"))) {
+              if (!sibTxt && !hasImg) {
                 body.removeChild(sib);
                 sib = nextSib;
                 continue;
               }
+              const sibPpr = wFirst(sib, "pPr");
               if (sibPpr) {
                 const spb = wFirst(sibPpr, "pageBreakBefore");
                 if (spb) sibPpr.removeChild(spb);
@@ -4754,113 +4959,30 @@
             }
             sib = nextSib;
           }
+        }
 
-          const bodySect = wFirst(body, "sectPr");
-          let defaultFooterRid = null;
-          if (bodySect) {
-            const fRefs = wChildren(bodySect, "footerReference");
-            for (const fr of fRefs) {
-              const ft = fr.getAttributeNS(W_NS, "type") || fr.getAttribute("w:type") || "default";
-              if (ft === "default") {
-                defaultFooterRid = fr.getAttributeNS(R_NS, "id") || fr.getAttribute("r:id") || null;
-                break;
-              }
-            }
-          }
-          if (!defaultFooterRid && firstFooterRid) {
-            defaultFooterRid = await ensureEmptyDefaultFooter(zip, xmlDoc);
-          }
-
-          // 确保 Section 1 (hdrSect) 存在并正确配置
-          let hdrSect = wFirst(kwPpr, "sectPr");
-          if (!hdrSect) {
-            hdrSect = wEl(xmlDoc, "sectPr");
-            kwPpr.appendChild(hdrSect);
-          }
-          // 移除 Section 1 上的 w:type（ECMA-376 §17.6.22：continuous 必须写在下一节 bodySect 上）
-          const hType = wFirst(hdrSect, "type");
-          if (hType) hdrSect.removeChild(hType);
-
-          if (bodySect) {
-            // 同步 headerReference 与默认 footerReference
-            const oldHdrRefs = wChildren(hdrSect, "headerReference");
-            for (const hr of oldHdrRefs) hdrSect.removeChild(hr);
-            for (const hr of wChildren(bodySect, "headerReference")) {
-              hdrSect.appendChild(hr.cloneNode(true));
-            }
-            const oldDocGrid = wFirst(hdrSect, "docGrid");
-            if (oldDocGrid) hdrSect.removeChild(oldDocGrid);
-            const bDocGrid = wFirst(bodySect, "docGrid");
-            if (bDocGrid) hdrSect.appendChild(bDocGrid.cloneNode(true));
-          }
-          // 清理旧 footerReference 后按规范写入 default + first（及 titlePg）
-          for (const fr of wChildren(hdrSect, "footerReference")) hdrSect.removeChild(fr);
-          if (defaultFooterRid) {
-            const dfr = wEl(xmlDoc, "footerReference");
-            dfr.setAttributeNS(W_NS, "w:type", "default");
-            dfr.setAttributeNS(R_NS, "r:id", defaultFooterRid);
-            hdrSect.appendChild(dfr);
-          }
-          const oldTitlePg = wFirst(hdrSect, "titlePg");
-          if (oldTitlePg) hdrSect.removeChild(oldTitlePg);
-          if (firstFooterRid) {
-            const ffr = wEl(xmlDoc, "footerReference");
-            ffr.setAttributeNS(W_NS, "w:type", "first");
-            ffr.setAttributeNS(R_NS, "r:id", firstFooterRid);
-            hdrSect.appendChild(ffr);
-            hdrSect.appendChild(wEl(xmlDoc, "titlePg"));
-          }
-
+        // 确保 body/sectPr 为干净单栏（无 continuous、无 titlePg、cols=1）
+        const bodySect = wFirst(body, "sectPr");
+        if (bodySect) {
+          const bType = wFirst(bodySect, "type");
+          if (bType) bodySect.removeChild(bType);
+          const bTitlePg = wFirst(bodySect, "titlePg");
+          if (bTitlePg) bodySect.removeChild(bTitlePg);
           if (spec.pgSz) {
-            const pgSz = getOrCreateChild(xmlDoc, hdrSect, "pgSz", false);
+            const pgSz = getOrCreateChild(xmlDoc, bodySect, "pgSz", false);
             pgSz.setAttributeNS(W_NS, "w:w", String(spec.pgSz.w));
             pgSz.setAttributeNS(W_NS, "w:h", String(spec.pgSz.h));
           }
           if (spec.pgMar) {
-            const pgMar = getOrCreateChild(xmlDoc, hdrSect, "pgMar", false);
+            const pgMar = getOrCreateChild(xmlDoc, bodySect, "pgMar", false);
             for (const [k, v] of Object.entries(spec.pgMar)) {
-              pgMar.setAttributeNS(W_NS, `w:${k}`, String(k === "footer" ? 480 : v));
+              pgMar.setAttributeNS(W_NS, `w:${k}`, String(v));
             }
           }
-          const hdrCols = getOrCreateChild(xmlDoc, hdrSect, "cols", false);
-          hdrCols.setAttributeNS(W_NS, "w:num", "1");
-          hdrCols.setAttributeNS(W_NS, "w:space", "720");
-          sortChildrenByOrder(hdrSect, SECTPR_ORDER);
-          sortChildrenByOrder(kwPpr, PPR_ORDER);
-
-          // 始终修正 Section 2 (bodySect)：continuous + 双栏 + default footer + 无 titlePg
-          if (bodySect) {
-            const bType = getOrCreateChild(xmlDoc, bodySect, "type", false);
-            bType.setAttributeNS(W_NS, "w:val", "continuous");
-            const bTitlePg = wFirst(bodySect, "titlePg");
-            if (bTitlePg) bodySect.removeChild(bTitlePg);
-            if (defaultFooterRid) {
-              const hasDef = wChildren(bodySect, "footerReference").some(
-                (fr) => (fr.getAttributeNS(W_NS, "type") || fr.getAttribute("w:type") || "default") === "default"
-              );
-              if (!hasDef) {
-                const dfr = wEl(xmlDoc, "footerReference");
-                dfr.setAttributeNS(W_NS, "w:type", "default");
-                dfr.setAttributeNS(R_NS, "r:id", defaultFooterRid);
-                bodySect.appendChild(dfr);
-              }
-            }
-            if (spec.pgSz) {
-              const pgSz = getOrCreateChild(xmlDoc, bodySect, "pgSz", false);
-              pgSz.setAttributeNS(W_NS, "w:w", String(spec.pgSz.w));
-              pgSz.setAttributeNS(W_NS, "w:h", String(spec.pgSz.h));
-            }
-            if (spec.pgMar) {
-              const pgMar = getOrCreateChild(xmlDoc, bodySect, "pgMar", false);
-              for (const [k, v] of Object.entries(spec.pgMar)) {
-                pgMar.setAttributeNS(W_NS, `w:${k}`, String(v));
-              }
-            }
-            const bCols = getOrCreateChild(xmlDoc, bodySect, "cols", false);
-            bCols.setAttributeNS(W_NS, "w:num", "2");
-            bCols.setAttributeNS(W_NS, "w:space", String(spec.colSpace || 260));
-            sortChildrenByOrder(bodySect, SECTPR_ORDER);
-          }
+          const bCols = getOrCreateChild(xmlDoc, bodySect, "cols", false);
+          bCols.setAttributeNS(W_NS, "w:num", "1");
+          bCols.setAttributeNS(W_NS, "w:space", "720");
+          sortChildrenByOrder(bodySect, SECTPR_ORDER);
         }
       }
     }
