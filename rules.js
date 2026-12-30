@@ -93,6 +93,87 @@
     }
   };
 
+  // 已出版样刊 PDF 终稿版式参数（实测自 2026 中文 21(6) 与英文 9(4) PDF）
+  const SPECS_PUBLISHED = {
+    zh: {
+      name: "《中医药文化》（中文版 · 已出版样刊 PDF）",
+      preset: "published",
+      asciiFont: "Times New Roman",
+      bodyEastAsia: "宋体",
+      bodySizePt: 10.5,        // 五号（PDF 实测 10.5 pt）
+      bodyLineSpacing: 310,    // PDF 实测行距 16.3 pt / 10.5 pt ≈ 1.55x -> 310 twips ≈ 15.5 pt auto
+      zhTitleEastAsia: "黑体",
+      zhTitleSizePt: 28,       // PDF 实测 FZSHK 28.46 pt
+      zhAuthorEastAsia: "黑体",
+      zhAuthorSizePt: 12,
+      zhAffilSizePt: 11,
+      zhAbstractEastAsia: "楷体",
+      zhAbstractSizePt: 9,
+      zhMetaSizePt: 9,
+      enTitleSizePt: 18,       // PDF 实测 18 pt
+      enAuthorSizePt: 11,
+      enAffilSizePt: 9,
+      enAbstractSizePt: 9,
+      h1EastAsia: "黑体",
+      h1SizePt: 12,            // PDF 实测 FZHTK 12 pt
+      h2EastAsia: "楷体",
+      h2SizePt: 10.5,          // PDF 实测 FZKTK 10.5 pt
+      h3EastAsia: "宋体",
+      h3SizePt: 10.5,
+      captionSizePt: 9.5,
+      backHeadingSizePt: 10.5,
+      refHeadingSizePt: 11,
+      refSizePt: 9.5,
+      footnoteSizePt: 9,
+      tableTopPt: 1.25,
+      tableMidPt: 0.75,
+      tableBottomPt: 1.25,
+      cols: 1,
+      pgSz: { w: 12246, h: 16498 }, // 21.60 x 29.10 cm
+      pgMar: { top: 1417, bottom: 1304, left: 1304, right: 1304, header: 851, footer: 992, gutter: 0 }
+    },
+    en: {
+      name: "Chinese Medicine and Culture (英文版 · 已出版样刊 PDF)",
+      preset: "published",
+      asciiFont: "Times New Roman",
+      headingAsciiFont: "Arial",
+      bodyEastAsia: "宋体",
+      bodySizePt: 10,          // PDF 实测 SabonLTStd-Roman 10 pt
+      bodyLineSpacing: 260,    // PDF 实测 12 pt 行距（接近单倍/1.08x）
+      titleSizePt: 20,         // PDF 实测 20 pt
+      titleJc: "left",
+      zhSubtitleSizePt: 20,
+      authorSizePt: 10.5,
+      affilSizePt: 8,
+      abstractSizePt: 9,
+      abstractShading: "F2F2F2",
+      h1SizePt: 12,            // PDF 实测 12 pt 暗红
+      h1Color: "952B2C",
+      h2SizePt: 10,
+      h3SizePt: 10,
+      backHeadingSizePt: 9.5,
+      backHeadingColor: "952B2C",
+      captionSizePt: 8.5,
+      noteSizePt: 10,
+      refSizePt: 8,
+      footnoteSizePt: 8,
+      tableTopPt: 1.25,
+      tableMidPt: 0.75,
+      tableBottomPt: 1.25,
+      cols: 2,
+      colSpace: 340,
+      pgSz: { w: 12240, h: 16200 }, // 21.59 x 28.57 cm
+      pgMar: { top: 1134, bottom: 1134, left: 1134, right: 1134, header: 680, footer: 680, gutter: 0 }
+    }
+  };
+
+  function getSpec(edition, preset) {
+    if (preset === "published" && SPECS_PUBLISHED[edition]) {
+      return SPECS_PUBLISHED[edition];
+    }
+    return SPECS[edition];
+  }
+
   function buildProtectedMask(text) {
     const mask = new Array(text.length).fill(false);
     for (const pat of PROTECT_PATTERNS) {
@@ -154,6 +235,8 @@
     ZH_CONFUSABLE_RULES,
     EN_TERM_RULES,
     SPECS,
+    SPECS_PUBLISHED,
+    getSpec,
     buildProtectedMask,
     neighborHasCJK,
     shouldSkipPunctPara,
