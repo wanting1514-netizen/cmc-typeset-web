@@ -1,4 +1,4 @@
-/* 《中医药文化》中英文刊官方模板与中文出版级校对规则库（纯本地运行） */
+/* 《中医药文化》中英文刊已出版样刊 PDF 版式与中文出版级校对规则库（纯本地运行） */
 (function (root) {
   "use strict";
 
@@ -52,56 +52,14 @@
     }
   ];
 
-  // 出版级版式参数（使用通用中文字体名，兼容 Windows/macOS Word 与 WPS）
+  // 已出版样刊 PDF 终稿版式参数（实测自 2026 中文 21(6) 与英文 9(4) PDF；唯一内置预设）
   const SPECS = {
     zh: {
-      name: "《中医药文化》（中文版）",
-      asciiFont: "Times New Roman",
-      bodyEastAsia: "宋体",
-      bodySizePt: 12,        // 小四
-      bodyLineSpacing: 360,  // 1.5倍行距 (240 * 1.5)
-      zhTitleSizePt: 16,     // 三号
-      enTitleSizePt: 15,     // 小三
-      h1EastAsia: "黑体",
-      h1SizePt: 14,          // 四号
-      h2EastAsia: "楷体",
-      h2SizePt: 12,          // 小四
-      h3EastAsia: "宋体",
-      h3SizePt: 12,          // 小四
-      captionSizePt: 10.5,   // 五号
-      tableTopPt: 1.25,
-      tableMidPt: 0.75,
-      tableBottomPt: 1.25,
-      pgSz: { w: 11906, h: 16838 }, // A4
-      pgMar: { top: 1440, bottom: 1440, left: 1800, right: 1800, header: 851, footer: 992, gutter: 0 }
-    },
-    en: {
-      name: "Chinese Medicine and Culture (英文版)",
-      asciiFont: "Times New Roman",
-      bodyEastAsia: "宋体",
-      bodySizePt: 12,
-      bodyLineSpacing: 360,
-      titleSizePt: 16,
-      h1SizePt: 14,
-      h2SizePt: 13,
-      h3SizePt: 12,
-      tableTopPt: 1.25,
-      tableMidPt: 0.75,
-      tableBottomPt: 1.25,
-      pgSz: { w: 11906, h: 16838 }, // A4
-      pgMar: { top: 1440, bottom: 1440, left: 1800, right: 1800, header: 851, footer: 992, gutter: 0 }
-    }
-  };
-
-  // 已出版样刊 PDF 终稿版式参数（实测自 2026 中文 21(6) 与英文 9(4) PDF）
-  const SPECS_PUBLISHED = {
-    zh: {
       name: "《中医药文化》（中文版 · 已出版样刊 PDF）",
-      preset: "published",
       asciiFont: "Times New Roman",
       bodyEastAsia: "宋体",
       bodySizePt: 10.5,        // 五号（PDF 实测 10.5 pt）
-      bodyLineSpacing: 310,    // PDF 实测行距 16.3 pt / 10.5 pt ≈ 1.55x -> 310 twips ≈ 15.5 pt auto
+      bodyLineSpacing: 310,    // PDF 实测行距 16.3 pt / 10.5 pt ≈ 1.55x -> 310 twips auto
       zhTitleEastAsia: "黑体",
       zhTitleSizePt: 28,       // PDF 实测 FZSHK 28.46 pt
       zhAuthorEastAsia: "黑体",
@@ -121,7 +79,10 @@
       h3EastAsia: "宋体",
       h3SizePt: 10.5,
       captionSizePt: 9.5,
-      backHeadingSizePt: 10.5,
+      backHeadingEastAsia: "黑体",
+      backHeadingSizePt: 10.5, // PDF 实测 p9: FZHTK 10.5 pt
+      backBodyEastAsia: "楷体",
+      backBodySizePt: 10.5,    // PDF 实测 p9: FZKTK 10.5 pt
       refHeadingSizePt: 11,
       refSizePt: 9.5,
       footnoteSizePt: 9,
@@ -134,12 +95,11 @@
     },
     en: {
       name: "Chinese Medicine and Culture (英文版 · 已出版样刊 PDF)",
-      preset: "published",
       asciiFont: "Times New Roman",
       headingAsciiFont: "Arial",
       bodyEastAsia: "宋体",
       bodySizePt: 10,          // PDF 实测 SabonLTStd-Roman 10 pt
-      bodyLineSpacing: 260,    // PDF 实测 12 pt 行距（接近单倍/1.08x）
+      bodyLineSpacing: 260,    // PDF 实测 12 pt 行距
       titleSizePt: 20,         // PDF 实测 20 pt
       titleJc: "left",
       zhSubtitleSizePt: 20,
@@ -151,8 +111,9 @@
       h1Color: "952B2C",
       h2SizePt: 10,
       h3SizePt: 10,
-      backHeadingSizePt: 9.5,
+      backHeadingSizePt: 9.5,  // PDF 实测 p11: HelveticaNeueLTStd-Hv 9.5 pt #952b2c
       backHeadingColor: "952B2C",
+      backBodySizePt: 10,      // PDF 实测 p11: SabonLTStd-Roman 10 pt
       captionSizePt: 8.5,
       noteSizePt: 10,
       refSizePt: 8,
@@ -167,10 +128,7 @@
     }
   };
 
-  function getSpec(edition, preset) {
-    if (preset === "published" && SPECS_PUBLISHED[edition]) {
-      return SPECS_PUBLISHED[edition];
-    }
+  function getSpec(edition) {
     return SPECS[edition];
   }
 
@@ -235,7 +193,6 @@
     ZH_CONFUSABLE_RULES,
     EN_TERM_RULES,
     SPECS,
-    SPECS_PUBLISHED,
     getSpec,
     buildProtectedMask,
     neighborHasCJK,

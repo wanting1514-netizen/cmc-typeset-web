@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
-  <link rel="stylesheet" href="styles.css?v=20261230r5" />
+  <link rel="stylesheet" href="styles.css?v=20261230r6" />
 </head>
 <body>
   <header class="topbar">
@@ -27,29 +27,17 @@
     <section class="intro-card">
       <div class="intro-text">
         <h2>拖入 Word 稿件，一键生成带<strong>原生修订模式</strong>的排版校对稿</h2>
-        <p>内置《中医药文化》中文版与 <em>Chinese Medicine and Culture</em> 英文版<strong>已出版样刊 PDF</strong>与<strong>官方投稿模板</strong>双预设参数、GB/T 15834 标点与全角/半角检查、GB/T 7714-2025 参考文献自动修订。</p>
+        <p>仅按《中医药文化》中文版与 <em>Chinese Medicine and Culture</em> 英文版<strong>已出版样刊 PDF 版式</strong>排版，内置 GB/T 15834 标点与全角/半角检查、冗余作者简介清除及 GB/T 7714-2025 参考文献自动修订。</p>
       </div>
-      <div class="switch-group">
-        <div class="edition-switch" role="radiogroup" aria-label="选择刊别">
-          <button type="button" class="edition-btn active" data-edition="zh" aria-pressed="true">
-            <strong>中文版</strong>
-            <span>《中医药文化》</span>
-          </button>
-          <button type="button" class="edition-btn" data-edition="en" aria-pressed="false">
-            <strong>英文版</strong>
-            <span><em>Chinese Medicine and Culture</em></span>
-          </button>
-        </div>
-        <div class="preset-switch" role="radiogroup" aria-label="选择排版参数预设">
-          <button type="button" class="preset-btn active" data-preset="published" aria-pressed="true">
-            <strong>已出版样刊 PDF</strong>
-            <span>中 28/10.5/9 pt · 英双栏</span>
-          </button>
-          <button type="button" class="preset-btn" data-preset="template" aria-pressed="false">
-            <strong>官方投稿模板</strong>
-            <span>中 16/12 pt · 英单栏</span>
-          </button>
-        </div>
+      <div class="edition-switch" role="radiogroup" aria-label="选择刊别">
+        <button type="button" class="edition-btn active" data-edition="zh" aria-pressed="true">
+          <strong>中文版</strong>
+          <span>《中医药文化》已出版 PDF 版式</span>
+        </button>
+        <button type="button" class="edition-btn" data-edition="en" aria-pressed="false">
+          <strong>英文版</strong>
+          <span><em>Chinese Medicine and Culture</em> 已出版 PDF 版式</span>
+        </button>
       </div>
     </section>
 
@@ -148,22 +136,26 @@
 
     <section class="spec-drawer">
       <details>
-        <summary>查看当前内置规则摘要（中文版 / 英文版）</summary>
+        <summary>查看当前内置规则摘要（已出版样刊 PDF 版式：中文版 / 英文版）</summary>
         <div class="spec-columns">
           <div>
-            <h4>中文版《中医药文化》</h4>
+            <h4>中文版《中医药文化》（已出版 PDF 版式）</h4>
             <ul>
-              <li><strong>已出版样刊 PDF 预设</strong>：<code>21.60×29.10 cm</code>、题目黑体 <code>28 pt</code>、摘要/关键词/元数据 <code>9 pt</code>（<code>摘 要：</code>/<code>【Keywords】</code>/<code>文献标志码：A</code>）、英文题目 <code>18 pt</code>、正文宋体 <code>10.5 pt</code>、一级 <code>12 pt</code>、二级 <code>10.5 pt</code>、参考文献 <code>9.5 pt</code></li>
-              <li><strong>官方投稿模板预设</strong>：A4（上下 <code>2.54 cm</code> / 左右 <code>3.18 cm</code>）、题目宋体三号 <code>16 pt</code>、英文题目小三 <code>15 pt</code>、摘要与正文小四 <code>12 pt</code>（1.5 倍行距）、一级黑体四号 <code>14 pt</code>、二级楷体小四 <code>12 pt</code></li>
-              <li>共用规则：三线表 <code>1.25 / 0.75 / 1.25 pt</code>、无“引言/结语”标题、ORCID/贡献声明/GenAI 说明、GB/T 7714-2025 尾注自动修订</li>
+              <li>页面与版心：<code>21.60×29.10 cm</code>，单栏，题目黑体 <code>28 pt</code>、英文题目 <code>18 pt</code></li>
+              <li>摘要与元数据：<code>9 pt</code>（<code>摘 要：</code> / <code>【Abstract】</code> / <code>【Keywords】</code> / <code>文献标志码：A</code>）</li>
+              <li>正文与标题：正文宋体 <code>10.5 pt</code>、一级黑体 <code>12 pt</code>、二级楷体 <code>10.5 pt</code>、三级宋体 <code>10.5 pt</code></li>
+              <li>文末声明（字体字号统一）：<code>作者贡献度声明</code> 与 <code>生成式人工智能使用说明</code> 标题均为黑体 <code>10.5 pt</code> 加粗、正文均为楷体 <code>10.5 pt</code> 常规</li>
+              <li>首页脚注：仅保留 <code>[基金项目]</code> / <code>[第一作者]</code> / <code>[通信作者]</code>（<code>9 pt</code>），自动删除冗余长作者简介及其角标</li>
+              <li>表格与参考文献：三线表 <code>1.25 / 0.75 / 1.25 pt</code>，参考文献标题 <code>11 pt</code> / 条目 <code>9.5 pt</code>（GB/T 7714-2025 自动修订）</li>
             </ul>
           </div>
           <div>
-            <h4>英文版 <em>Chinese Medicine and Culture</em></h4>
+            <h4>英文版 <em>Chinese Medicine and Culture</em>（已出版 PDF 版式）</h4>
             <ul>
-              <li><strong>已出版样刊 PDF 预设</strong>：<code>21.59×28.57 cm</code>、首页标题/作者/灰底摘要通栏单栏（标题 <code>20 pt</code> 左对齐、摘要 <code>9 pt</code>），正文连续分节切换<strong>双栏</strong>（<code>10 pt</code>、一级 <code>12 pt</code> 暗红 <code>#952B2C</code>、参考文献 <code>8 pt</code>）</li>
-              <li><strong>官方投稿模板预设</strong>：A4 单栏，标题 <code>16 pt</code>、一级 <code>14 pt Bold</code>、二级 <code>13 pt Bold</code>、三级 <code>12 pt Bold</code></li>
-              <li>共用规则：中医“肺/肾”不加 <code>s</code>、五类术语表、<code>(Note 1)</code> 置于标点前、必备声明、非英文文献英译 + 中文 + <code>Chinese.</code></li>
+              <li>页面与分栏：<code>21.59×28.57 cm</code>，首页标题/作者/灰底摘要（<code>#F2F2F2</code>、<code>9 pt</code>）通栏单栏，<code>Keywords:</code> 后连续分节切换<strong>双栏正文</strong></li>
+              <li>字号层级：标题 <code>20 pt</code> 左对齐、作者 <code>10.5 pt</code>、单位 <code>8 pt</code>、正文 <code>10 pt</code>、一级 <code>12 pt</code> 暗红 <code>#952B2C</code>、二/三级 <code>10 pt</code></li>
+              <li>文末声明（字体字号统一）：<code>Funding</code> / <code>Ethical approval</code> / <code>Author Contributions</code> / <code>Declaration of generative AI...</code> / <code>Conflicts of interest</code> 标题 <code>Arial 9.5 pt #952B2C Bold</code>、正文 <code>Times New Roman 10 pt</code></li>
+              <li>术语与参考文献：中医“肺/肾”不加 <code>s</code>、五类术语表、<code>(Note 1)</code> 置于标点前、参考文献 <code>8 pt</code>（中文文献英译 + 括号中文 + <code>Chinese.</code>）</li>
             </ul>
           </div>
         </div>
@@ -172,14 +164,14 @@
   </main>
 
   <footer class="footer">
-    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传 · v2026.12.30-r5</p>
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传 · v2026.12.30-r6</p>
   </footer>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="rules.js?v=20261230r5"></script>
-  <script src="docx_engine.js?v=20261230r5"></script>
-  <script src="app.js?v=20261230r5"></script>
+  <script src="rules.js?v=20261230r6"></script>
+  <script src="docx_engine.js?v=20261230r6"></script>
+  <script src="app.js?v=20261230r6"></script>
 </body>
 </html>

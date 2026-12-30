@@ -145,59 +145,46 @@ code {
   font-size: 14px;
 }
 
-.switch-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.edition-switch,
-.preset-switch {
+.edition-switch {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
 
-.edition-btn,
-.preset-btn {
+.edition-btn {
   appearance: none;
   border: 1.5px solid var(--border);
   background: var(--bg);
   color: var(--ink);
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 12px 14px;
   text-align: left;
   cursor: pointer;
   transition: all 0.15s ease;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
-.edition-btn strong,
-.preset-btn strong {
-  font-size: 14.5px;
+.edition-btn strong {
+  font-size: 15px;
 }
 
-.edition-btn span,
-.preset-btn span {
+.edition-btn span {
   font-size: 12px;
   color: var(--ink-muted);
 }
 
-.edition-btn:hover,
-.preset-btn:hover {
+.edition-btn:hover {
   border-color: var(--accent);
 }
 
-.edition-btn.active,
-.preset-btn.active {
+.edition-btn.active {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
 
-.edition-btn.active strong,
-.preset-btn.active strong {
+.edition-btn.active strong {
   color: var(--accent);
 }
 

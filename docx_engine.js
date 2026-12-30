@@ -801,24 +801,25 @@
     return null;
   }
 
-  function getZhLabelNorms(preset) {
-    const isPub = preset === "published";
+  // 冗余作者简介识别（已出版 PDF 严禁保留性别/学历/研究方向/联系方式/邮编/电话等长简介）
+  const VERBOSE_BIO_RE = /(?:研究方向|联系方式|电话|手机|邮编|医学博士|博士后|硕士|[，,]\s*[男女]\s*[，,])/;
+  const AUTHOR_BIO_PREFIX_RE = /^\s*[［\[]?\s*(?:作者简介|第一作者|通信作者|通讯作者)\s*[］\]]?\s*[：: ]/;
+
+  function getZhLabelNorms() {
     return [
       {
         name: "zh_abstract",
         detect: /^(\s*(?:\[|【)?\s*摘\s*要\s*(?:\]|】)?\s*[：:.;,、]?\s*)/,
-        standard: isPub ? "摘 要：" : "摘要：",
-        isStandard: (prefix) => prefix === (isPub ? "摘 要：" : "摘要："),
-        message: isPub
-          ? "中文摘要标签不规范，已按已出版样刊规范为“摘 要：”"
-          : "中文摘要标签不规范，已按《中医药文化》模板规范为“摘要：”"
+        standard: "摘 要：",
+        isStandard: (prefix) => prefix === "摘 要：",
+        message: "中文摘要标签不规范，已按已出版样刊 PDF 规范为“摘 要：”"
       },
       {
         name: "zh_keywords",
         detect: /^(\s*(?:\[|【)?\s*关\s*键\s*词\s*(?:\]|】)?\s*[：:.;,、]?\s*)/,
         standard: "关键词：",
         isStandard: (prefix) => prefix === "关键词：",
-        message: "中文关键词标签不规范，已按《中医药文化》规范为“关键词：”"
+        message: "中文关键词标签不规范，已按已出版样刊 PDF 规范为“关键词：”"
       },
       {
         name: "doi",
@@ -844,12 +845,9 @@
       {
         name: "en_keywords",
         detect: /^(\s*(?:\[|【)?\s*Keywords?\s*(?:\]|】)?\s*[：:.]?\s*)/i,
-        standard: isPub ? "【Keywords】 " : "【Keyword】 ",
-        isStandard: (prefix) =>
-          isPub ? /^【Keywords】\s*$/.test(prefix) : /^【Keyword】\s*$/.test(prefix),
-        message: isPub
-          ? "中文刊英文关键词标签不规范，已按已出版样刊规范为“【Keywords】 ”"
-          : "中文刊英文关键词标签不规范，已按模板规范为“【Keyword】 ”（出版样刊为【Keywords】）"
+        standard: "【Keywords】 ",
+        isStandard: (prefix) => /^【Keywords】\s*$/.test(prefix),
+        message: "中文刊英文关键词标签不规范，已按已出版样刊 PDF 规范为“【Keywords】 ”"
       }
     ];
   }
@@ -905,9 +903,8 @@
     return m[1].toUpperCase() + m[2];
   }
 
-  function scanAndNormalizeLabels(text, pIdx, edition, addIssue, preset) {
-    const isPub = preset === "published";
-    const table = edition === "zh" ? getZhLabelNorms(preset) : EN_LABEL_NORMS;
+  function scanAndNormalizeLabels(text, pIdx, edition, addIssue) {
+    const table = edition === "zh" ? getZhLabelNorms() : EN_LABEL_NORMS;
     for (const rule of table) {
       const m = text.match(rule.detect);
       if (!m) continue;
@@ -933,6 +930,23 @@
     const s = text.trim();
 
     if (edition === "zh") {
+      // 0. 已出版样刊 PDF 严禁出现冗余作者简介（含性别/学历/研究方向/联系方式/邮编/电话且无 ORCID）→ 修订删除
+      if (AUTHOR_BIO_PREFIX_RE.test(text) && VERBOSE_BIO_RE.test(text) && !/ORCID/i.test(text)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: text.length,
+          found: text,
+          suggest: "",
+          before: "",
+          after: "",
+          message:
+            "已出版样刊 PDF 不应保留冗长作者简介（性别/学历/研究方向/联系方式/邮编/电话）；已用修订模式整段删除。"
+        });
+        return;
+      }
       // 1. 中文刊不要“引言 / 前言 / 导言 / 绪论”标题 → 直接修订删除
       if (/^(?:[一二三四五六七八九十\d]+[、.．\s]*)?(?:引言|前言|导言|绪论)\s*$/.test(s)) {
         addIssue({
@@ -1176,22 +1190,8 @@
           });
         }
       }
-      // 12. 文献标志码 / 文献标识码（按预设切换：出版样刊用“文献标志码”，投稿模板用“文献标识码”）
-      if (!isPub && /文献标志码/.test(text)) {
-        const idx = text.indexOf("文献标志码");
-        addIssue({
-          category: "meta",
-          action: "revise",
-          paraIdx: pIdx,
-          start: idx,
-          end: idx + 5,
-          found: "文献标志码",
-          suggest: "文献标识码",
-          before: text.slice(Math.max(0, idx - 8), idx),
-          after: text.slice(idx + 5, idx + 15),
-          message: "投稿模板统一写作“文献标识码”（出版样刊用“文献标志码”）。"
-        });
-      } else if (isPub && /文献标识码/.test(text)) {
+      // 12. 已出版样刊统一写作“文献标志码”
+      if (/文献标识码/.test(text)) {
         const idx = text.indexOf("文献标识码");
         addIssue({
           category: "meta",
@@ -1203,7 +1203,7 @@
           suggest: "文献标志码",
           before: text.slice(Math.max(0, idx - 8), idx),
           after: text.slice(idx + 5, idx + 15),
-          message: "已出版样刊统一写作“文献标志码”（投稿模板用“文献标识码”）。"
+          message: "已出版样刊 PDF 统一写作“文献标志码”。"
         });
       }
       // 13. 中文刊英文摘要/关键词内含《书名》时提醒格式：拼音（《中文》 英文）
@@ -1456,6 +1456,7 @@
     ) {
       return "en_affil";
     }
+    if (ctx.inBackDecl && /^\d+[.．]/.test(s)) return "body";
     if (/^\d+[.．]\s*[^\d]/.test(s) && s.length <= 60) return "h3";
 
     // 识别 Word 自动编号标题（w:numPr）及标题样式 / 大纲级别
@@ -2044,7 +2045,7 @@
           suggest: "补充中文摘要（150–300字）",
           before: "",
           after: "",
-          message: "未检测到中文摘要行（格式：摘要：……，宋体小四，1.5倍行距，150–300字）。"
+          message: "未检测到中文摘要行（格式：摘 要：……，9 pt，150–300字）。"
         });
       } else {
         let body = texts[absIdx].replace(absRe, "").trim();
@@ -2078,7 +2079,7 @@
           suggest: "补充 3–6 个关键词",
           before: "",
           after: "",
-          message: "未检测到中文关键词（3–6 个，全角分号分隔，宋体小四）。"
+          message: "未检测到中文关键词（3–6 个，全角分号分隔，9 pt）。"
         });
       } else {
         let kwBody = texts[kwIdx].replace(kwRe, "").trim();
@@ -2248,7 +2249,6 @@
 
   function scanFootnotesZh(fnEntries, addIssue) {
     if (!fnEntries.length) return;
-    const VERBOSE_BIO_RE = /(?:研究方向|联系方式|电话|手机|邮编|医学博士|博士后|硕士|[，,]\s*[男女]\s*[，,])/;
     const hasStandardAuthorLines = fnEntries.some(
       (e) =>
         /^\s*[［\[]?\s*(?:第一作者|通信作者|通讯作者)\s*[］\]]?/.test(e.text) &&
@@ -2257,9 +2257,9 @@
     );
     for (const entry of fnEntries) {
       if (!VERBOSE_BIO_RE.test(entry.text)) continue;
-      const isAuthorBio = /^\s*[［\[]?\s*(?:作者简介|第一作者|通信作者|通讯作者)/.test(entry.text);
+      const isAuthorBio = AUTHOR_BIO_PREFIX_RE.test(entry.text);
       if (!isAuthorBio && !hasStandardAuthorLines) continue;
-      if (hasStandardAuthorLines && !/ORCID/i.test(entry.text)) {
+      if (!/ORCID/i.test(entry.text)) {
         addIssue({
           category: "meta",
           action: "revise",
@@ -2274,7 +2274,7 @@
           before: "",
           after: "",
           message:
-            "《中医药文化》首页脚注只保留[基金项目]、[第一作者]/[通信作者]（姓名、ORCID、职称、E-mail），不写性别、学历、研究方向、地址、邮编、电话（模板注明：其余作者信息请于投稿系统内详细填写）；已用修订模式删除冗余作者简介。"
+            "已出版样刊 PDF 首页脚注不应保留冗余作者简介（性别/学历/研究方向/联系方式/邮编/电话）；已用修订模式删除该脚注及其引用角标。"
         });
       } else {
         addIssue({
@@ -2288,7 +2288,7 @@
           before: "",
           after: "",
           message:
-            "首页脚注包含多余个人简介字段（性别/学历/研究方向/联系方式/邮编/电话），请按模板精简为：姓名（ORCID），职称；E-mail（其余信息填于投稿系统）。"
+            "首页脚注包含多余个人简介字段（性别/学历/研究方向/联系方式/邮编/电话），请按已出版样刊精简为：姓名（ORCID），职称；E-mail。"
         });
       }
     }
@@ -2340,7 +2340,6 @@
     };
 
     const rules = root.CMC_RULES;
-    const preset = (options && options.preset) || "template";
     let inRefs = false;
     paragraphs.forEach((pEl, pIdx) => {
       const text = getParagraphText(pEl);
@@ -2353,7 +2352,7 @@
       const isRefLine = inRefs || /^\s*\[\d+\]/.test(trimmed);
 
       if (options.meta && !isInsideTableCell(pEl)) {
-        scanAndNormalizeLabels(text, pIdx, edition, addIssue, preset);
+        scanAndNormalizeLabels(text, pIdx, edition, addIssue);
       }
       // 英文版及参考文献条目跳过中文全角标点检查，避免误改 [1]李霞. ...[J]. 与 (李兰)
       if (options.punct && edition === "zh" && !isRefLine) {
@@ -2473,21 +2472,21 @@
     for (let i = 0; i < allP.length; i++) paragraphs.push(allP[i]);
 
     const rules = root.CMC_RULES;
-    const preset = (options && options.preset) || "template";
-    const spec = rules.getSpec(edition, preset);
+    const spec = rules.SPECS[edition];
     const author = edition === "zh" ? "中医药文化排版校对" : "CMC Typesetter";
     const dateIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
     const revIdObj = { value: 100 };
     let commentId = 1;
     const commentStore = [];
 
-    // 1. 套用版式（字体/字号/行距/对齐/三线表/分栏）
+    // 1. 套用版式（已出版样刊 PDF 版式：字体/字号/行距/对齐/三线表/分栏）
     if (options.format) {
       const zhCtx = {
         seenZhTitle: false,
         seenZhAbstract: false,
         seenEnAbstract: false,
         inBody: false,
+        inBackDecl: false,
         inRefs: false
       };
       const enCtx = {
@@ -2509,7 +2508,7 @@
             setRunStyle(xmlDoc, rPr, {
               asciiFont: spec.asciiFont,
               eastAsiaFont: "宋体",
-              sizePt: preset === "published" && edition === "en" ? 8.5 : 10.5
+              sizePt: edition === "en" ? 8.5 : 10.5
             });
           }
           setParaStyle(xmlDoc, pEl, { lineSpacing: 240, firstLineChars: 0 });
@@ -2528,23 +2527,35 @@
         if (edition === "zh") {
           const role = classifyZhParagraph(text, zhCtx, pEl, numberingMap);
           if (role === "zh_abstract") zhCtx.seenZhAbstract = true;
-          if (role === "en_abstract" || role === "en_keywords") zhCtx.seenEnAbstract = true;
-          if (role === "h1") zhCtx.inBody = true;
+          if (role === "en_abstract" || role === "en_keywords") {
+            zhCtx.seenEnAbstract = true;
+            zhCtx.inBackDecl = false;
+            zhCtx.inRefs = false;
+          }
+          if (role === "h1") {
+            zhCtx.inBody = true;
+            zhCtx.inBackDecl = false;
+          }
           if (role === "back_heading" && /^参考文献/.test(text)) {
             zhCtx.inRefs = true;
-          } else if (role === "back_heading" || role === "en_abstract" || role === "en_keywords") {
+            zhCtx.inBackDecl = false;
+          } else if (role === "back_heading" && /(?:作者贡献|生成式人工智能|GenAI)/i.test(text)) {
+            zhCtx.inBackDecl = true;
             zhCtx.inRefs = false;
+          } else if (role === "back_heading") {
+            zhCtx.inRefs = false;
+            zhCtx.inBackDecl = false;
           }
 
           switch (role) {
             case "zh_title":
               runOpts = {
                 asciiFont: spec.asciiFont,
-                eastAsiaFont: spec.zhTitleEastAsia || "宋体",
+                eastAsiaFont: spec.zhTitleEastAsia,
                 sizePt: spec.zhTitleSizePt,
                 bold: true
               };
-              setParaStyle(xmlDoc, pEl, { jc: "center", firstLineChars: 0, lineSpacing: preset === "published" ? 420 : 360 });
+              setParaStyle(xmlDoc, pEl, { jc: "center", firstLineChars: 0, lineSpacing: 420 });
               break;
             case "zh_author":
               runOpts = {
@@ -2614,8 +2625,8 @@
               const isRefH = /^参考文献/.test(text);
               runOpts = {
                 asciiFont: spec.asciiFont,
-                eastAsiaFont: "黑体",
-                sizePt: isRefH ? (spec.refHeadingSizePt || 12) : (spec.backHeadingSizePt || 12),
+                eastAsiaFont: isRefH ? "黑体" : (spec.backHeadingEastAsia || "黑体"),
+                sizePt: isRefH ? spec.refHeadingSizePt : spec.backHeadingSizePt,
                 bold: true
               };
               setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: spec.bodyLineSpacing });
@@ -2630,16 +2641,25 @@
               setParaStyle(xmlDoc, pEl, { jc: "center", firstLineChars: 0, lineSpacing: 240 });
               break;
             default:
-              if (zhCtx.inRefs && spec.refSizePt) {
+              if (zhCtx.inRefs) {
                 runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.refSizePt };
                 setParaStyle(xmlDoc, pEl, { lineSpacing: 260, jc: "both", firstLineChars: 0 });
+              } else if (zhCtx.inBackDecl) {
+                // 作者贡献度声明 与 生成式人工智能使用说明 正文字体字号严格一致（楷体 10.5 pt 常规）
+                runOpts = {
+                  asciiFont: spec.asciiFont,
+                  eastAsiaFont: spec.backBodyEastAsia || "楷体",
+                  sizePt: spec.backBodySizePt || 10.5,
+                  bold: false
+                };
+                setParaStyle(xmlDoc, pEl, { lineSpacing: spec.bodyLineSpacing, jc: "both", firstLineChars: 200 });
               } else {
                 setParaStyle(xmlDoc, pEl, { lineSpacing: spec.bodyLineSpacing, jc: "both" });
               }
               break;
           }
         } else {
-          // 英文版（兼容 official template 与 published 双栏 PDF）
+          // 英文版（已出版样刊 PDF 双栏版式）
           const role = classifyEnParagraph(text, enCtx);
           if (role === "en_abstract" || role === "en_keywords") enCtx.seenAbstract = true;
           if (role === "en_keywords" && enFirstH1Idx === -1) enKeywordsPara = pEl;
@@ -2661,7 +2681,7 @@
                 sizePt: spec.titleSizePt,
                 bold: true
               };
-              setParaStyle(xmlDoc, pEl, { jc: spec.titleJc || "center", firstLineChars: 0, lineSpacing: preset === "published" ? 300 : 360 });
+              setParaStyle(xmlDoc, pEl, { jc: spec.titleJc || "center", firstLineChars: 0, lineSpacing: 300 });
               break;
             case "zh_subtitle":
               runOpts = {
@@ -2670,7 +2690,7 @@
                 sizePt: spec.zhSubtitleSizePt || 14,
                 bold: true
               };
-              setParaStyle(xmlDoc, pEl, { jc: spec.titleJc || "center", firstLineChars: 0, lineSpacing: preset === "published" ? 300 : 360 });
+              setParaStyle(xmlDoc, pEl, { jc: spec.titleJc || "center", firstLineChars: 0, lineSpacing: 300 });
               break;
             case "en_author":
               runOpts = {
@@ -2797,7 +2817,7 @@
       applyPageSetup(xmlDoc, body, spec);
 
       // 英文版已出版样刊 PDF：标题/作者/摘要通栏（单栏），Keywords 后插入连续分节符切换正文双栏
-      if (edition === "en" && preset === "published" && enKeywordsPara && !isInsideTableCell(enKeywordsPara)) {
+      if (edition === "en" && enKeywordsPara && !isInsideTableCell(enKeywordsPara)) {
         const kwPpr = getOrCreateChild(xmlDoc, enKeywordsPara, "pPr", true);
         const existingHeaderSect = wFirst(kwPpr, "sectPr");
         const allPPrSects = body.getElementsByTagNameNS(W_NS, "pPr");
@@ -2956,16 +2976,17 @@
         }
       }
 
-      // (b) 识别正文中游离的 [基金项目]/[第一作者]/[通信作者]/[作者简介]，移入真正的 Word 脚注
+      // (b) 识别正文中游离的简洁 [基金项目]/[第一作者]/[通信作者]，移入真正的 Word 脚注
+      // 严禁把含性别/学历/研究方向/联系方式/邮编/电话且无 ORCID 的冗长作者简介搬进脚注！
       const kidsB = topKids();
       const fnLineRe = /^\s*[［\[]?\s*(基金项目|第一作者|通信作者|通讯作者|作者简介)\s*[］\]]?\s*[：: ]/;
       const fnNodes = [];
       for (const p of kidsB) {
         const t = getParagraphText(p).trim();
-        if (fnLineRe.test(t) && t.length <= 400) {
-          fnNodes.push(p);
-          movedFootnoteLines.push(t.replace(/^\s*[［\[]?\s*通讯作者\s*[］\]]?/, "[通信作者]"));
-        }
+        if (!fnLineRe.test(t) || t.length > 400) continue;
+        if (VERBOSE_BIO_RE.test(t) && !/ORCID/i.test(t)) continue;
+        fnNodes.push(p);
+        movedFootnoteLines.push(t.replace(/^\s*[［\[]?\s*通讯作者\s*[］\]]?/, "[通信作者]"));
       }
       if (fnNodes.length > 0) {
         // 找到中文标题段，把脚注角标挂到标题末尾
@@ -3122,29 +3143,33 @@
         }
       }
 
-      // 2.7 中文刊：若缺少“作者贡献度声明”或“生成式人工智能使用说明”，自动补入官方标准填空模板
+      // 2.7 中文刊：若缺少“作者贡献度声明”或“生成式人工智能使用说明”，按已出版 PDF 统一字体字号补入
       const allBodyText = latestParas.map((p) => getParagraphText(p)).join("\n");
       const refHeadingP = latestParas.find((p) => /^参考文献\s*[：:.。]?$/.test(getParagraphText(p).trim()));
       const sectPr = wFirst(body, "sectPr");
       const insertBeforeNode = refHeadingP || sectPr || null;
 
-      function makeTemplatePara(text, bold) {
+      function makeTemplatePara(text, isHeading) {
         const p = wEl(xmlDoc, "p");
-        const pPr = wEl(xmlDoc, "pPr");
-        const sp = wEl(xmlDoc, "spacing");
-        sp.setAttributeNS(W_NS, "w:line", String(spec.bodyLineSpacing));
-        sp.setAttributeNS(W_NS, "w:lineRule", "auto");
-        pPr.appendChild(sp);
+        const runOpts = {
+          asciiFont: spec.asciiFont,
+          eastAsiaFont: isHeading ? (spec.backHeadingEastAsia || "黑体") : (spec.backBodyEastAsia || "楷体"),
+          sizePt: isHeading ? (spec.backHeadingSizePt || 10.5) : (spec.backBodySizePt || 10.5),
+          bold: Boolean(isHeading)
+        };
+        setParaStyle(xmlDoc, p, {
+          lineSpacing: spec.bodyLineSpacing,
+          jc: isHeading ? "left" : "both",
+          firstLineChars: isHeading ? 0 : 200
+        });
+        const pPr = getOrCreateChild(xmlDoc, p, "pPr", true);
+        const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
+        setRunStyle(xmlDoc, pRpr, runOpts, false);
         sortChildrenByOrder(pPr, PPR_ORDER);
-        p.appendChild(pPr);
+
         const r = wEl(xmlDoc, "r");
         const rPr = wEl(xmlDoc, "rPr");
-        setRunStyle(xmlDoc, rPr, {
-          asciiFont: "Times New Roman",
-          eastAsiaFont: bold ? "黑体" : "宋体",
-          sizePt: 12,
-          bold: Boolean(bold)
-        });
+        setRunStyle(xmlDoc, rPr, runOpts, false);
         r.appendChild(rPr);
         const t = wEl(xmlDoc, "t");
         t.setAttributeNS(XML_NS, "xml:space", "preserve");
@@ -3187,23 +3212,36 @@
       const enSectPr = wFirst(body, "sectPr");
       const enBefore = enRefP || enSectPr || null;
 
-      function makeEnPara(text, bold) {
+      // 2.8 英文刊：若缺少声明区块，按已出版 PDF 文末统一字体字号补入（标题 Arial 9.5 pt #952B2C Bold，正文 TNR 10 pt）
+      function makeEnPara(text, isHeading) {
         const p = wEl(xmlDoc, "p");
-        const pPr = wEl(xmlDoc, "pPr");
-        const sp = wEl(xmlDoc, "spacing");
-        sp.setAttributeNS(W_NS, "w:line", "300");
-        sp.setAttributeNS(W_NS, "w:lineRule", "auto");
-        pPr.appendChild(sp);
+        const runOpts = isHeading
+          ? {
+              asciiFont: spec.headingAsciiFont || spec.asciiFont,
+              eastAsiaFont: "宋体",
+              sizePt: spec.backHeadingSizePt || 9.5,
+              bold: true,
+              color: spec.backHeadingColor || "952B2C"
+            }
+          : {
+              asciiFont: spec.asciiFont,
+              eastAsiaFont: "宋体",
+              sizePt: spec.backBodySizePt || 10,
+              bold: false
+            };
+        setParaStyle(xmlDoc, p, {
+          lineSpacing: spec.bodyLineSpacing || 260,
+          jc: isHeading ? "left" : "both",
+          firstLineChars: 0
+        });
+        const pPr = getOrCreateChild(xmlDoc, p, "pPr", true);
+        const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
+        setRunStyle(xmlDoc, pRpr, runOpts, false);
         sortChildrenByOrder(pPr, PPR_ORDER);
-        p.appendChild(pPr);
+
         const r = wEl(xmlDoc, "r");
         const rPr = wEl(xmlDoc, "rPr");
-        setRunStyle(xmlDoc, rPr, {
-          asciiFont: "Times New Roman",
-          eastAsiaFont: "宋体",
-          sizePt: 12,
-          bold: Boolean(bold)
-        });
+        setRunStyle(xmlDoc, rPr, runOpts, false);
         r.appendChild(rPr);
         const t = wEl(xmlDoc, "t");
         t.setAttributeNS(XML_NS, "xml:space", "preserve");
@@ -3241,22 +3279,24 @@
       }
     }
 
-    // 2.9 规范化并清理 word/footnotes.xml 中的冗余作者简介（原生 <w:del> 修订模式）
+    // 2.9 规范化并清理 word/footnotes.xml 中的冗余作者简介（原生 <w:del> 修订模式），并同步删除正文中的对应角标
     if (edition === "zh" && zip.file("word/footnotes.xml")) {
       const fnDelItems = active.filter((it) => it.target === "footnote" && it.action === "revise");
       if (options.format || fnDelItems.length > 0) {
         const fnDoc = parseXml(await zip.file("word/footnotes.xml").async("string"));
         const fns = fnDoc.getElementsByTagNameNS(W_NS, "footnote");
         const delKeySet = new Set(fnDelItems.map((it) => `${it.fnId}:${it.fnParaIdx}`));
+        const fullyDeletedFnIds = new Set();
         for (let fi = 0; fi < fns.length; fi++) {
           const fnEl = fns[fi];
           const type = fnEl.getAttributeNS(W_NS, "type") || fnEl.getAttribute("w:type") || "";
           if (type === "separator" || type === "continuationSeparator") continue;
           const fid = fnEl.getAttributeNS(W_NS, "id") || fnEl.getAttribute("w:id") || String(fi);
           const ps = fnEl.getElementsByTagNameNS(W_NS, "p");
+          let touchedFn = false;
           for (let pi = 0; pi < ps.length; pi++) {
             const pEl = ps[pi];
-            // 统一脚注排版：按预设字号（默认 9pt，英文已出版 8pt）宋体 + TNR，关闭网格对齐，单倍行距
+            // 统一脚注排版：按已出版 PDF 字号（9 pt）宋体 + TNR，关闭网格对齐，单倍行距
             if (options.format) {
               setParaStyle(fnDoc, pEl, { lineSpacing: 240, firstLineChars: 0 });
               const runs = wChildren(pEl, "r");
@@ -3299,6 +3339,7 @@
                 }
               }
               if (runsToDel.length) {
+                touchedFn = true;
                 while (pEl.firstChild) pEl.removeChild(pEl.firstChild);
                 if (pPr) pEl.appendChild(pPr);
                 for (const kn of keptNodes) pEl.appendChild(kn);
@@ -3308,8 +3349,86 @@
               }
             }
           }
+          // 若该脚注被修订后已无任何剩余有效文字，标记其 ID 以便同步修订删除正文里的 footnoteReference 角标
+          if (touchedFn) {
+            let remaining = "";
+            for (let pi = 0; pi < ps.length; pi++) {
+              remaining += getParagraphText(ps[pi]).trim();
+            }
+            if (!remaining) fullyDeletedFnIds.add(fid);
+          }
         }
         zip.file("word/footnotes.xml", serializeXml(fnDoc));
+
+        // 同步将 word/document.xml 中指向已清空脚注的 <w:footnoteReference w:id="X"/> 包裹为 <w:del>
+        if (fullyDeletedFnIds.size > 0) {
+          const fnRefs = [];
+          const allRefs = body.getElementsByTagNameNS(W_NS, "footnoteReference");
+          for (let ri = 0; ri < allRefs.length; ri++) fnRefs.push(allRefs[ri]);
+          for (const refEl of fnRefs) {
+            const refId = refEl.getAttributeNS(W_NS, "id") || refEl.getAttribute("w:id") || "";
+            if (!fullyDeletedFnIds.has(refId)) continue;
+            const rEl = refEl.parentNode;
+            if (!rEl || rEl.nodeType !== 1 || rEl.localName !== "r") continue;
+            const pNode = rEl.parentNode;
+            if (!pNode || (pNode.namespaceURI === W_NS && pNode.localName === "del")) continue;
+            const delWrap = wEl(xmlDoc, "del");
+            delWrap.setAttributeNS(W_NS, "w:id", String(revIdObj.value++));
+            delWrap.setAttributeNS(W_NS, "w:author", author);
+            delWrap.setAttributeNS(W_NS, "w:date", dateIso);
+            pNode.insertBefore(delWrap, rEl);
+            delWrap.appendChild(rEl);
+          }
+        }
+      }
+    }
+
+    // 2.9b 扫描页脚 word/footer*.xml，若误含冗余作者简介则以原生 <w:del> 修订删除
+    if (edition === "zh") {
+      const footerPaths = Object.keys(zip.files).filter((p) => /^word\/footer\d*\.xml$/i.test(p));
+      for (const fPath of footerPaths) {
+        const fDoc = parseXml(await zip.file(fPath).async("string"));
+        const fps = fDoc.getElementsByTagNameNS(W_NS, "p");
+        let modified = false;
+        for (let pi = 0; pi < fps.length; pi++) {
+          const pEl = fps[pi];
+          const text = getParagraphText(pEl).trim();
+          if (!text || !AUTHOR_BIO_PREFIX_RE.test(text) || !VERBOSE_BIO_RE.test(text) || /ORCID/i.test(text)) {
+            continue;
+          }
+          const pPr = wFirst(pEl, "pPr");
+          const keptNodes = [];
+          const runsToDel = [];
+          for (let ci = 0; ci < pEl.childNodes.length; ci++) {
+            const child = pEl.childNodes[ci];
+            if (child === pPr) continue;
+            if (child.nodeType === 1 && child.namespaceURI === W_NS && child.localName === "r") {
+              const tNodes = child.getElementsByTagNameNS(W_NS, "t");
+              let rt = "";
+              for (let ti = 0; ti < tNodes.length; ti++) rt += tNodes[ti].textContent || "";
+              if (rt) {
+                runsToDel.push({
+                  text: rt,
+                  rPr: wFirst(child, "rPr") ? wFirst(child, "rPr").cloneNode(true) : null
+                });
+              } else {
+                keptNodes.push(child);
+              }
+            } else {
+              keptNodes.push(child);
+            }
+          }
+          if (runsToDel.length) {
+            modified = true;
+            while (pEl.firstChild) pEl.removeChild(pEl.firstChild);
+            if (pPr) pEl.appendChild(pPr);
+            for (const kn of keptNodes) pEl.appendChild(kn);
+            for (const rd of runsToDel) {
+              appendDel(fDoc, pEl, rd.text, revIdObj.value++, author, dateIso, rd.rPr);
+            }
+          }
+        }
+        if (modified) zip.file(fPath, serializeXml(fDoc));
       }
     }
 

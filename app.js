@@ -4,7 +4,6 @@
 
   const state = {
     edition: "zh",
-    preset: "published",
     file: null,
     arrayBuffer: null,
     issues: [],
@@ -33,7 +32,6 @@
 
   function getOptions() {
     return {
-      preset: state.preset,
       format: $("optFormat").checked,
       punct: $("optPunct").checked,
       words: $("optWords").checked,
@@ -162,20 +160,6 @@
     });
   });
 
-  // 排版预设切换（已出版样刊 PDF / 官方投稿模板）
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".preset-btn").forEach((b) => {
-        b.classList.remove("active");
-        b.setAttribute("aria-pressed", "false");
-      });
-      btn.classList.add("active");
-      btn.setAttribute("aria-pressed", "true");
-      state.preset = btn.dataset.preset;
-      if (state.arrayBuffer) runAnalysis();
-    });
-  });
-
   // 拖拽上传
   const dropzone = $("dropzone");
   const fileInput = $("fileInput");
@@ -232,7 +216,6 @@
     const payload = {
       file: state.file.name,
       edition: state.edition,
-      preset: state.preset,
       generatedAt: new Date().toISOString(),
       stats: state.stats,
       issues: state.issues
@@ -261,9 +244,7 @@
         state.issues,
         getOptions()
       );
-      const edLabel = state.edition === "zh" ? "中文版" : "英文版";
-      const presetLabel = state.preset === "published" ? "已出版PDF版式" : "投稿模板";
-      const suffix = `_${edLabel}${presetLabel}修订版.docx`;
+      const suffix = state.edition === "zh" ? "_中文版排版修订版.docx" : "_英文版排版修订版.docx";
       const outName = state.file.name.replace(/\.docx$/i, "") + suffix;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
