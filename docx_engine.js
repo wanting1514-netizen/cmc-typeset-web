@@ -1035,10 +1035,10 @@
       [/^Acknowledg(?:e)?ments?[：:]?\s*$/i, "Acknowledgments"],
       [/^Ethics?\s+approval[：:]?\s*$/i, "Ethical approval"],
       [/^Ethical\s+approval[：:]\s*$/i, "Ethical approval"],
-      [/^Author\s+contributions?[：:]?\s*$/i, "Author contributions"],
+      [/^Author\s+contributions?[：:]?\s*$/i, "Author Contributions"],
       [/^Conflicts?\s+of\s+interests?[：:]?\s*$/i, "Conflicts of interest"],
       [/^Funding[：:]\s*$/i, "Funding"],
-      [/^References?[：:]?\s*$/i, "References"]
+      [/^References?[：:]?\s*$/i, "Reference"]
     ];
     for (const [re, std] of enBackNorms) {
       if (re.test(s) && s !== std) {
@@ -1057,7 +1057,49 @@
         break;
       }
     }
-    // 4. 英文作者姓全大写检测
+    // 4. 一级标题缺半角点（如 "1 Introduction" -> "1. Introduction"）
+    const enH1NoDot = text.match(/^(\d+)(\s+)([A-Z])/);
+    if (enH1NoDot && s.split(/\s+/).length <= 16 && s.length <= 140 && !/^\d+\./.test(s)) {
+      addIssue({
+        category: "meta",
+        action: "revise",
+        paraIdx: pIdx,
+        start: enH1NoDot[1].length,
+        end: enH1NoDot[1].length + enH1NoDot[2].length,
+        found: enH1NoDot[2],
+        suggest: ". ",
+        before: enH1NoDot[1],
+        after: text.slice(enH1NoDot[1].length + enH1NoDot[2].length, enH1NoDot[1].length + 22),
+        message: "英文刊官方模板一级标题格式为 “1. Introduction”（Times New Roman, 14 pt, Bold）。"
+      });
+    }
+    // 5. Figure / Table 题注缺少版权来源提示
+    if (/^(?:Figure|Table)\s+\d+/i.test(s) && !/source\s+with\s+permission\s+from/i.test(s) && s.length <= 260) {
+      addIssue({
+        category: "meta",
+        action: "comment",
+        paraIdx: pIdx,
+        found: s.slice(0, 30),
+        suggest: "补充 (source with permission from: ...)",
+        before: "",
+        after: "",
+        message: "英文刊模板规定 Figure/Table 题注须标明来源：(source with permission from: taken by the author(s) / ***Library / picture made by the author(s) / source)。"
+      });
+    }
+    // 6. 标题 / 摘要 / 关键词内不宜出现中文字符（官方五类术语规则）
+    if (/^(?:Abstract|Keywords?)\s*[：:]/i.test(s) && /[\u4e00-\u9fff]/.test(s)) {
+      addIssue({
+        category: "term",
+        action: "comment",
+        paraIdx: pIdx,
+        found: (s.match(/[\u4e00-\u9fff《》]+/) || [""])[0],
+        suggest: "仅保留拼音/英文/拉丁名/穴位代码",
+        before: "",
+        after: "",
+        message: "官方术语指南：Title / Abstract / Keywords 中不写中文——人名仅用 pinyin；书名用 pinyin (English title)；中药材用 pinyin (Latin)；方剂仅用 pinyin；穴位用 pinyin (code)。"
+      });
+    }
+    // 7. 英文作者姓全大写检测
     if (/^[A-Z][a-z]+\s+[A-Z][a-z]+(?:[,\s]+\s*[A-Z][a-z]+\s+[A-Z][a-z]+)*[\d,\s✉]*$/.test(s) && s.length <= 120) {
       const fixed = normalizeEnAuthorName(s);
       if (fixed !== s) {
@@ -1201,6 +1243,57 @@
       }
     });
     return out;
+  }
+
+  function scanReferencesEnglish(entries, lastBodyParaIdx, addIssue) {
+    if (!entries.length) return;
+    entries.forEach((ref, idx) => {
+      const text = ref.text;
+      const locLabel = ref.source === "endnote" ? `Endnote [${idx + 1}]` : `Reference [${idx + 1}]`;
+      const targetPara = ref.source === "body" ? ref.paraIdx : lastBodyParaIdx;
+
+      // 1. 含中文字符但未在圆括号内或末尾缺 Chinese.
+      if (/[\u4e00-\u9fff]/.test(text)) {
+        if (!/\([^)]*[\u4e00-\u9fff][^)]*\)/.test(text)) {
+          addIssue({
+            category: "ref",
+            action: "comment",
+            paraIdx: targetPara,
+            found: `${locLabel} 中文题名未置于圆括号内`,
+            suggest: "English title (中文题名). ... Chinese.",
+            before: text.slice(0, 44),
+            after: text.length > 44 ? "…" : "",
+            message: `英文刊非英文参考文献规范：中文原题须置于圆括号内，格式示例：Ma JX. Studies of Chinese Medical Literature (中医文献学). Shanghai: Shanghai Scientific & Technical Publishers; 1990.p.120-144. Chinese.`
+          });
+        }
+        if (!/Chinese\.\s*$/i.test(text)) {
+          addIssue({
+            category: "ref",
+            action: "comment",
+            paraIdx: targetPara,
+            found: `${locLabel} 末尾缺少 Chinese.`,
+            suggest: "末尾补充 Chinese.",
+            before: text.slice(Math.max(0, text.length - 36)),
+            after: "",
+            message: `英文刊非英文参考文献规范：${locLabel} 含中文文献，末尾须注明 “Chinese.”。`
+          });
+        }
+      }
+
+      // 2. 电子文献含 http 但缺 [Accessed on ...]
+      if (/https?:\/\//i.test(text) && !/\[Accessed\s+on\s+/i.test(text)) {
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: `${locLabel} 缺访问日期`,
+          suggest: "[Accessed on Month Day Year].",
+          before: text.slice(0, 44),
+          after: text.length > 44 ? "…" : "",
+          message: `英文刊电子文献模板：${locLabel} 含网址，请补充 “[Accessed on Month Day Year].”。`
+        });
+      }
+    });
   }
 
   function scanReferencesGBT2025(entries, lastBodyParaIdx, addIssue) {
@@ -1600,12 +1693,16 @@
       if (options.words) scanParagraphWords(text, pIdx, edition, rules, addIssue);
     });
 
-    // GB/T 7714-2025 参考文献核对（优先扫描 Word 尾注；若无尾注则扫描正文参考文献段）
-    if (options.refs !== false && edition === "zh") {
+    // 参考文献核对（中文版 GB/T 7714-2025；英文版官方 11 类格式与中文文献规则）
+    if (options.refs !== false) {
       const refEntries = endnoteEntries.length
         ? endnoteEntries
         : extractBodyRefEntries(paragraphs);
-      scanReferencesGBT2025(refEntries, Math.max(0, paragraphs.length - 1), addIssue);
+      if (edition === "zh") {
+        scanReferencesGBT2025(refEntries, Math.max(0, paragraphs.length - 1), addIssue);
+      } else {
+        scanReferencesEnglish(refEntries, Math.max(0, paragraphs.length - 1), addIssue);
+      }
     }
 
     const stats = options.meta
@@ -2268,6 +2365,74 @@
           makeTemplatePara("2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。", false)
         ];
         for (const n of nodes) body.insertBefore(n, insertBeforeNode);
+      }
+    }
+
+    // 2.8 英文刊：若缺少 Funding / Ethical approval / Author Contributions / Conflicts of interest，自动补入官方标准声明模板
+    if (options.format && edition === "en") {
+      const enParas = [];
+      for (let i = 0; i < body.childNodes.length; i++) {
+        const n = body.childNodes[i];
+        if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === "p") {
+          enParas.push(n);
+        }
+      }
+      const allEnText = enParas.map((p) => getParagraphText(p)).join("\n");
+      const enRefP = enParas.find((p) => /^References?\s*[：:]?$/i.test(getParagraphText(p).trim()));
+      const enSectPr = wFirst(body, "sectPr");
+      const enBefore = enRefP || enSectPr || null;
+
+      function makeEnPara(text, bold) {
+        const p = wEl(xmlDoc, "p");
+        const pPr = wEl(xmlDoc, "pPr");
+        const sp = wEl(xmlDoc, "spacing");
+        sp.setAttributeNS(W_NS, "w:line", "300");
+        sp.setAttributeNS(W_NS, "w:lineRule", "auto");
+        pPr.appendChild(sp);
+        sortChildrenByOrder(pPr, PPR_ORDER);
+        p.appendChild(pPr);
+        const r = wEl(xmlDoc, "r");
+        const rPr = wEl(xmlDoc, "rPr");
+        setRunStyle(xmlDoc, rPr, {
+          asciiFont: "Times New Roman",
+          eastAsiaFont: "SimSun",
+          sizePt: 12,
+          bold: Boolean(bold)
+        });
+        r.appendChild(rPr);
+        const t = wEl(xmlDoc, "t");
+        t.setAttributeNS(XML_NS, "xml:space", "preserve");
+        t.textContent = text;
+        r.appendChild(t);
+        p.appendChild(r);
+        return p;
+      }
+
+      const missingBlocks = [];
+      if (!/\bFunding\b/i.test(allEnText)) {
+        missingBlocks.push(["Funding", "This study was financed by the grants from XXX (No.XXXXX)"]);
+      }
+      if (!/Ethical\s+approval/i.test(allEnText)) {
+        missingBlocks.push([
+          "Ethical approval",
+          "This study does not contain any studies with human or animal subjects performed by any of the authors."
+        ]);
+      }
+      if (!/Author\s+Contributions?/i.test(allEnText)) {
+        missingBlocks.push([
+          "Author Contributions",
+          "XXX drafted and revised the manuscript, XXX participated in data analysis, participated in research design"
+        ]);
+      }
+      if (!/Conflicts?\s+of\s+interest/i.test(allEnText)) {
+        missingBlocks.push([
+          "Conflicts of interest",
+          "The author(s) declare(s) no financial or other conflicts of interest."
+        ]);
+      }
+      for (const [heading, line] of missingBlocks) {
+        body.insertBefore(makeEnPara(heading, true), enBefore);
+        body.insertBefore(makeEnPara(line, false), enBefore);
       }
     }
 
