@@ -36,12 +36,13 @@
       punct: $("optPunct").checked,
       words: $("optWords").checked,
       meta: $("optMeta").checked,
+      refs: $("optRefs") ? $("optRefs").checked : true,
       comments: $("optComments").checked
     };
   }
 
   function categoryLabel(cat) {
-    return { punct: "标点/全半角", term: "术语/用词", meta: "模板体检" }[cat] || cat;
+    return { punct: "标点/全半角", term: "术语/用词", meta: "模板体检", ref: "参考文献" }[cat] || cat;
   }
 
   function filteredIssues() {

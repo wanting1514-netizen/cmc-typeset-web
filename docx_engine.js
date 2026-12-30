@@ -1091,6 +1091,203 @@
     return "body";
   }
 
+  // GB/T 7714-2025 合法文献类型标识（含 2025 新增 PP/DS/AH/MAP）
+  const GBT_TYPE_RE = /\[(?:J|M|C|D|R|N|P|S|G|A|Z|DB|CP|EB|PP|DS|AH|MAP)(?:\/(?:OL|MT|DK|CD))?\]/;
+
+  function extractEndnoteEntries(zip) {
+    const entry = zip.file("word/endnotes.xml");
+    if (!entry) return Promise.resolve([]);
+    return entry.async("string").then((xmlStr) => {
+      try {
+        const doc = parseXml(xmlStr);
+        const notes = doc.getElementsByTagNameNS(W_NS, "endnote");
+        const out = [];
+        for (let i = 0; i < notes.length; i++) {
+          const n = notes[i];
+          const id = n.getAttributeNS(W_NS, "id") || n.getAttribute("w:id") || String(i);
+          const type = n.getAttributeNS(W_NS, "type") || n.getAttribute("w:type") || "";
+          // 跳过 Word 内置分隔符 endnote (separator / continuationSeparator)
+          if (type === "separator" || type === "continuationSeparator") continue;
+          const tNodes = n.getElementsByTagNameNS(W_NS, "t");
+          const parts = [];
+          for (let j = 0; j < tNodes.length; j++) parts.push(tNodes[j].textContent || "");
+          const text = parts.join("").trim();
+          if (text) out.push({ source: "endnote", id, text });
+        }
+        return out;
+      } catch (_) {
+        return [];
+      }
+    });
+  }
+
+  function extractBodyRefEntries(paragraphs) {
+    const out = [];
+    let inRefs = false;
+    paragraphs.forEach((pEl, pIdx) => {
+      const t = getParagraphText(pEl).trim();
+      if (!t) return;
+      if (/^参考文献\s*[：:.。]?$/.test(t) || /^References?\s*[：:]?$/i.test(t)) {
+        inRefs = true;
+        return;
+      }
+      if (inRefs) {
+        if (/^(?:作者贡献|生成式人工智能|致谢|附录|（本文编辑)/.test(t)) {
+          inRefs = false;
+          return;
+        }
+        out.push({ source: "body", paraIdx: pIdx, id: String(out.length + 1), text: t });
+      }
+    });
+    return out;
+  }
+
+  function scanReferencesGBT2025(entries, lastBodyParaIdx, addIssue) {
+    if (!entries.length) return;
+    entries.forEach((ref, idx) => {
+      const text = ref.text;
+      const locLabel = ref.source === "endnote" ? `尾注 [${idx + 1}]` : `参考文献 [${idx + 1}]`;
+      const targetPara = ref.source === "body" ? ref.paraIdx : lastBodyParaIdx;
+
+      // 1. 空方括号 []（Word 尾注编号置于方括号外）
+      if (/\[\s*\]/.test(text)) {
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: `${locLabel} 含空方括号 []`,
+          suggest: "核查尾注编号",
+          before: text.slice(0, 36),
+          after: text.length > 36 ? "…" : "",
+          message: `GB/T 7714-2025：${locLabel} 检测到空方括号 “[]”（常见于尾注数字在方括号外），请核对编号格式。`
+        });
+      }
+
+      // 2. 缺少或非法文献类型标识
+      if (!GBT_TYPE_RE.test(text)) {
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: `${locLabel} 缺少文献类型标识`,
+          suggest: "补充 [J]/[M]/[D]/[EB/OL]/[PP]/[DS] 等",
+          before: text.slice(0, 42),
+          after: text.length > 42 ? "…" : "",
+          message: `GB/T 7714-2025：${locLabel} 未检测到标准文献类型标识（期刊 [J]、专著 [M]、学位论文 [D]、预印本 [PP]、数据集 [DS]、电子资源 [EB/OL] 等）。`
+        });
+      }
+
+      // 3. 2025 新国标：外文作者姓氏改为“首字母大写、其余小写”，不再全大写
+      const allCapsAuthor = text.match(/^(?:\[\d*\]\s*)?([A-Z]{3,})\s+[A-Z]{1,3}\b/);
+      if (allCapsAuthor && !/^(DOI|URL|ISBN|ISSN|WHO|UNESCO|GB|ISO)$/.test(allCapsAuthor[1])) {
+        const fixedLn = allCapsAuthor[1][0] + allCapsAuthor[1].slice(1).toLowerCase();
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: allCapsAuthor[1],
+          suggest: fixedLn,
+          before: text.slice(0, 40),
+          after: text.length > 40 ? "…" : "",
+          message: `GB/T 7714-2025 新规：${locLabel} 外文作者姓氏应由全大写 “${allCapsAuthor[1]}” 改为首字母大写 “${fixedLn}”。`
+        });
+      }
+
+      // 4. 期刊 [J] 著录完整性（年、卷/期、页码）
+      if (/\[J(?:\/OL)?\]/.test(text)) {
+        const hasYear = /\b(18|19|20)\d{2}\b/.test(text);
+        const hasVolIssue = /\b(18|19|20)\d{2}\s*[,;]\s*(?:\d+\s*)?\(\s*[\d\-]+\s*\)/.test(text);
+        const hasPages = /:\s*\d+(?:\s*[-–—]\s*\d+)?/.test(text);
+        if (!hasYear || !hasVolIssue || !hasPages) {
+          const missing = [];
+          if (!hasYear) missing.push("年份");
+          if (!hasVolIssue) missing.push("卷(期)");
+          if (!hasPages) missing.push("起止页码");
+          addIssue({
+            category: "ref",
+            action: "comment",
+            paraIdx: targetPara,
+            found: `${locLabel} 缺 ${missing.join("、")}`,
+            suggest: "年,卷(期):起止页码.",
+            before: text.slice(0, 44),
+            after: text.length > 44 ? "…" : "",
+            message: `GB/T 7714-2025：${locLabel} 期刊条目缺少或格式不规范：${missing.join("、")}（参考格式：年,卷(期):起止页码.）。`
+          });
+        }
+      }
+
+      // 5. 专著 [M] 著录完整性（出版地:出版者,出版年）
+      if (/\[M(?:\/OL)?\]/.test(text)) {
+        const hasPub = /:\s*[^,.;:]+,\s*(?:18|19|20)\d{2}/.test(text);
+        if (!hasPub) {
+          addIssue({
+            category: "ref",
+            action: "comment",
+            paraIdx: targetPara,
+            found: `${locLabel} 专著出版项不完整`,
+            suggest: "出版地:出版者,出版年.",
+            before: text.slice(0, 44),
+            after: text.length > 44 ? "…" : "",
+            message: `GB/T 7714-2025：${locLabel} 专著出版项疑似不完整，请核查“出版地:出版者,出版年.”（古籍刻本/印本请按版刻信息著录）。`
+          });
+        }
+      }
+
+      // 6. 在线资源 [/OL] 须含 DOI 或稳定 URL / PID
+      if (/\/OL\]/.test(text) && !/(https?:\/\/|doi\s*:|10\.\d{4,9}\/)/i.test(text)) {
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: `${locLabel} 缺少 DOI / URL`,
+          suggest: "补充 DOI 或访问路径",
+          before: text.slice(0, 44),
+          after: text.length > 44 ? "…" : "",
+          message: `GB/T 7714-2025：${locLabel} 为在线文献（/OL），须提供 DOI（永久标识符 PID）或稳定获取路径。`
+        });
+      }
+
+      // 7. 末尾句点检查（缺句点或误用全角句号“。”）
+      if (text.endsWith("。")) {
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: `${locLabel} 末尾为全角“。”`,
+          suggest: "改为半角句点 .",
+          before: text.slice(Math.max(0, text.length - 28)),
+          after: "",
+          message: `GB/T 7714-2025：${locLabel} 末尾句点应使用半角 “.”，而非全角 “。”。`
+        });
+      } else if (!text.endsWith(".") && !/https?:\/\/\S+$/.test(text)) {
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: `${locLabel} 末尾缺少句点`,
+          suggest: "补半角句点 .",
+          before: text.slice(Math.max(0, text.length - 28)),
+          after: "",
+          message: `GB/T 7714-2025：${locLabel} 条目末尾应以半角句点 “.” 结束。`
+        });
+      }
+
+      // 8. 全角逗号/冒号/括号混用检查（排除中文书名号内与引号内）
+      if (/[，：；（）]/.test(text)) {
+        addIssue({
+          category: "ref",
+          action: "comment",
+          paraIdx: targetPara,
+          found: `${locLabel} 含全角标点`,
+          suggest: "分隔符统一半角 , : ( ) .",
+          before: text.slice(0, 44),
+          after: text.length > 44 ? "…" : "",
+          message: `GB/T 7714-2025：${locLabel} 检测到全角标点，请核查著录分隔符是否应统一为半角（题名/刊名本身固有标点除外）。`
+        });
+      }
+    });
+  }
+
   function scanMetadata(paragraphs, tableCount, edition, rules, addIssue, extraText) {
     const texts = paragraphs.map((p) => getParagraphText(p));
     const docText = texts.join("\n");
@@ -1303,10 +1500,11 @@
     if (!docEntry) {
       throw new Error("未找到 word/document.xml，请确认这是有效的 .docx 文件。");
     }
-    const [xmlStr, footnotesText, endnotesText] = await Promise.all([
+    const [xmlStr, footnotesText, endnotesText, endnoteEntries] = await Promise.all([
       docEntry.async("string"),
       extractXmlText(zip, "word/footnotes.xml"),
-      extractXmlText(zip, "word/endnotes.xml")
+      extractXmlText(zip, "word/endnotes.xml"),
+      extractEndnoteEntries(zip)
     ]);
     const xmlDoc = parseXml(xmlStr);
     const body = wFirst(xmlDoc.documentElement, "body");
@@ -1340,6 +1538,14 @@
       if (options.punct) scanParagraphPunct(text, pIdx, rules, addIssue);
       if (options.words) scanParagraphWords(text, pIdx, edition, rules, addIssue);
     });
+
+    // GB/T 7714-2025 参考文献核对（优先扫描 Word 尾注；若无尾注则扫描正文参考文献段）
+    if (options.refs !== false && edition === "zh") {
+      const refEntries = endnoteEntries.length
+        ? endnoteEntries
+        : extractBodyRefEntries(paragraphs);
+      scanReferencesGBT2025(refEntries, Math.max(0, paragraphs.length - 1), addIssue);
+    }
 
     const stats = options.meta
       ? scanMetadata(paragraphs, tableCount, edition, rules, addIssue, {

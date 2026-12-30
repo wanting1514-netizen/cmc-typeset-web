@@ -65,7 +65,11 @@
         </label>
         <label class="opt-item">
           <input type="checkbox" id="optMeta" checked />
-          <span>必备结构与元数据体检（ORCID、中图分类号、GenAI 声明、结语、参考文献）</span>
+          <span>必备结构与元数据体检（ORCID、中图分类号、GenAI 声明、引言/结语、标签规范）</span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optRefs" checked />
+          <span>参考文献核对（按 GB/T 7714-2025：类型标识、卷期页码、外文姓首字母大写、尾注、标点）</span>
         </label>
         <label class="opt-item">
           <input type="checkbox" id="optComments" checked />
@@ -112,6 +116,7 @@
           <button type="button" class="tab" data-filter="revise">自动修订</button>
           <button type="button" class="tab" data-filter="comment">批注/待确认</button>
           <button type="button" class="tab" data-filter="meta">模板体检</button>
+          <button type="button" class="tab" data-filter="ref">参考文献 (GB2025)</button>
           <button type="button" class="tab" data-filter="term">术语/用词</button>
           <button type="button" class="tab" data-filter="punct">标点/全半角</button>
         </div>
