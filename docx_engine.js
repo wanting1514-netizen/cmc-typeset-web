@@ -558,13 +558,106 @@
     });
   }
 
+  // 宽松识别并自动规范化“不规范标签”的正则表
+  const ZH_LABEL_NORMS = [
+    {
+      name: "zh_abstract",
+      // 匹配：摘要 / 摘 要 / [摘要] / 【摘要】 / 摘要: / 摘要. / 摘要、 等（排除已经是标准“摘要：”的情况）
+      detect: /^(\s*(?:\[|【)?\s*摘\s*要\s*(?:\]|】)?\s*[：:.;,、]?\s*)/,
+      standard: "摘要：",
+      isStandard: (prefix) => prefix === "摘要：",
+      message: "中文摘要标签不规范，已按《中医药文化》模板规范为“摘要：”"
+    },
+    {
+      name: "zh_keywords",
+      detect: /^(\s*(?:\[|【)?\s*关\s*键\s*词\s*(?:\]|】)?\s*[：:.;,、]?\s*)/,
+      standard: "关键词：",
+      isStandard: (prefix) => prefix === "关键词：",
+      message: "中文关键词标签不规范，已按《中医药文化》模板规范为“关键词：”"
+    },
+    {
+      name: "doi",
+      detect: /^(\s*(?:DOI|doi|Doi)\s*[：:.]?\s*)/,
+      standard: "DOI：",
+      isStandard: (prefix) => prefix === "DOI：",
+      message: "DOI 标签建议规范为“DOI：”"
+    },
+    {
+      name: "clc",
+      detect: /^(\s*中图分类号\s*[：:.]?\s*)/,
+      standard: "中图分类号：",
+      isStandard: (prefix) => prefix === "中图分类号：",
+      message: "中图分类号标签已规范为“中图分类号：”"
+    },
+    {
+      name: "en_abstract",
+      detect: /^(\s*(?:\[|【)?\s*Abstract\s*(?:\]|】)?\s*[：:.]?\s*)/i,
+      standard: "【Abstract】 ",
+      isStandard: (prefix) => /^【Abstract】\s*$/.test(prefix),
+      message: "中文刊英文摘要标签不规范，已规范为“【Abstract】 ”"
+    },
+    {
+      name: "en_keywords",
+      detect: /^(\s*(?:\[|【)?\s*Keywords?\s*(?:\]|】)?\s*[：:.]?\s*)/i,
+      standard: "【Keyword】 ",
+      isStandard: (prefix) => /^【Keywords?】\s*$/.test(prefix),
+      message: "中文刊英文关键词标签不规范，已按模板规范为“【Keyword】 ”（出版样刊为【Keywords】）"
+    }
+  ];
+
+  const EN_LABEL_NORMS = [
+    {
+      name: "en_abstract",
+      detect: /^(\s*(?:\[|【)?\s*Abstract\s*(?:\]|】)?\s*[：:.]?\s*)/i,
+      standard: "Abstract: ",
+      isStandard: (prefix) => /^Abstract:\s+$/.test(prefix),
+      message: "英文刊摘要标签不规范，已规范为“Abstract: ”"
+    },
+    {
+      name: "en_keywords",
+      detect: /^(\s*(?:\[|【)?\s*Keywords?\s*(?:\]|】)?\s*[：:.]?\s*)/i,
+      standard: "Keywords: ",
+      isStandard: (prefix) => /^Keywords:\s+$/.test(prefix),
+      message: "英文刊关键词标签不规范，已规范为“Keywords: ”"
+    }
+  ];
+
+  function scanAndNormalizeLabels(text, pIdx, edition, addIssue) {
+    const table = edition === "zh" ? ZH_LABEL_NORMS : EN_LABEL_NORMS;
+    for (const rule of table) {
+      const m = text.match(rule.detect);
+      if (!m) continue;
+      const prefix = m[1];
+      // 防止误匹配正文里的普通句子（如“摘要写作要注意……”“Keywords are chosen...”）
+      if (rule.name === "zh_abstract" && prefix.trim().length === 2 && text.trim().length < 20) {
+        // 单独成行的“摘要”也算，需要改成“摘要：”
+      }
+      if (!rule.isStandard(prefix)) {
+        const after = text.slice(prefix.length, prefix.length + 18);
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: prefix.length,
+          found: prefix,
+          suggest: rule.standard,
+          before: "",
+          after: after + (text.length > prefix.length + 18 ? "…" : ""),
+          message: rule.message
+        });
+      }
+      break;
+    }
+  }
+
   function classifyEnParagraph(text, ctx) {
     const s = text.trim();
     if (!s) return "empty";
-    if (/^Abstract\s*:/i.test(s)) return "en_abstract";
-    if (/^Keywords?\s*:/i.test(s)) return "en_keywords";
-    if (/^(?:First\s+and\s+Corresponding|First|Corresponding)\s+author\s*:/i.test(s)) return "en_author_meta";
-    if (/^ORCID\s*:/i.test(s)) return "en_author_meta";
+    if (/^(?:\[|【)?\s*Abstract\s*(?:\]|】)?(?:\s|[：:.]|$)/i.test(s)) return "en_abstract";
+    if (/^(?:\[|【)?\s*Keywords?\s*(?:\]|】)?(?:\s|[：:.]|$)/i.test(s)) return "en_keywords";
+    if (/^(?:First\s+and\s+Corresponding|First|Corresponding)\s+author\s*[：:]/i.test(s)) return "en_author_meta";
+    if (/^ORCID\s*[：:]/i.test(s)) return "en_author_meta";
     if (/^Figure\s+\d+/i.test(s) && s.length <= 260) return "en_figure_caption";
     if (/^Table\s+\d+/i.test(s) && s.length <= 260) return "en_table_caption";
     if (/^Note\s+\d+\./i.test(s)) return "en_note_item";
@@ -597,12 +690,12 @@
   function classifyZhParagraph(text, ctx) {
     const s = text.trim();
     if (!s) return "empty";
-    if (/^\s*摘\s*要\s*[：:]/.test(s)) return "zh_abstract";
-    if (/^\s*关\s*键\s*词\s*[：:]/.test(s)) return "zh_keywords";
-    if (/^\s*DOI\s*[：:]/i.test(s)) return "meta_line";
-    if (/^\s*中图分类号\s*[：:]/.test(s)) return "meta_line";
-    if (/^【\s*Abstract\s*】/i.test(s)) return "en_abstract";
-    if (/^【\s*Keywords?\s*】/i.test(s)) return "en_keywords";
+    if (/^(?:\[|【)?\s*摘\s*要\s*(?:\]|】)?(?:\s|[：:.;,、]|$)/.test(s)) return "zh_abstract";
+    if (/^(?:\[|【)?\s*关\s*键\s*词\s*(?:\]|】)?(?:\s|[：:.;,、]|$)/.test(s)) return "zh_keywords";
+    if (/^\s*DOI\s*[：:.]?/i.test(s)) return "meta_line";
+    if (/^\s*中图分类号\s*[：:.]?/.test(s)) return "meta_line";
+    if (/^(?:\[|【)?\s*Abstract\s*(?:\]|】)?(?:\s|[：:.]|$)/i.test(s)) return "en_abstract";
+    if (/^(?:\[|【)?\s*Keywords?\s*(?:\]|】)?(?:\s|[：:.]|$)/i.test(s)) return "en_keywords";
     if (/^\s*表\s*\d+/.test(s) && s.length <= 80) return "table_caption";
     if (/^\s*图\s*\d+/.test(s) && s.length <= 80) return "figure_caption";
     if (/^作者贡献(度)?声明\s*$/.test(s)) return "back_heading";
@@ -654,23 +747,28 @@
           message: `模板要求正文字数在 8000–12000 字之间，当前正文约 ${totalWords} 字${hasEndnotes ? "（不含尾注参考文献）" : ""}，请核对。`
         });
       }
-      // 摘要检查
-      const absIdx = texts.findIndex((t) => /^\s*摘\s*要\s*[：:]/.test(t));
+      // 摘要检查（宽松识别：摘要 / 摘 要 / [摘要] / 【摘要】 / 摘要: / 摘要. / 单独一行摘要）
+      const absRe = /^\s*(?:\[|【)?\s*摘\s*要\s*(?:\]|】)?\s*[：:.;,、]?\s*/;
+      const absIdx = texts.findIndex((t) => absRe.test(t) && t.trim().length > 0 && t.trim().length <= 1200);
       if (absIdx === -1) {
         addIssue({
           category: "meta",
           action: "comment",
           paraIdx: 0,
-          found: "未检测到“摘要：”",
+          found: "未检测到“摘要”",
           suggest: "补充中文摘要（150–300字）",
           before: "",
           after: "",
           message: "未检测到中文摘要行（格式：摘要：……，宋体小四，1.5倍行距，150–300字）。"
         });
       } else {
-        const body = texts[absIdx].replace(/^\s*摘\s*要\s*[：:]/, "").trim();
+        let body = texts[absIdx].replace(absRe, "").trim();
+        // 如果作者把“摘要”单独放一行，则取下一段作为摘要内容计算字数
+        if (!body && absIdx + 1 < texts.length) {
+          body = texts[absIdx + 1].trim();
+        }
         const len = rules.countChineseWords(body);
-        if (len < 150 || len > 300) {
+        if (len > 0 && (len < 150 || len > 300)) {
           addIssue({
             category: "meta",
             action: "comment",
@@ -683,33 +781,37 @@
           });
         }
       }
-      // 关键词检查
-      const kwIdx = texts.findIndex((t) => /^\s*关\s*键\s*词\s*[：:]/.test(t));
+      // 关键词检查（宽松识别：关键词 / 关 键 词 / [关键词] / 【关键词】 / 关键词: / 单独一行）
+      const kwRe = /^\s*(?:\[|【)?\s*关\s*键\s*词\s*(?:\]|】)?\s*[：:.;,、]?\s*/;
+      const kwIdx = texts.findIndex((t) => kwRe.test(t) && t.trim().length > 0 && t.trim().length <= 200);
       if (kwIdx === -1) {
         addIssue({
           category: "meta",
           action: "comment",
           paraIdx: 0,
-          found: "未检测到“关键词：”",
+          found: "未检测到“关键词”",
           suggest: "补充 3–6 个关键词",
           before: "",
           after: "",
           message: "未检测到中文关键词（3–6 个，全角分号分隔，宋体小四）。"
         });
       } else {
-        const kws = texts[kwIdx]
-          .replace(/^\s*关\s*键\s*词\s*[：:]/, "")
-          .split(/[；;]+/)
+        let kwBody = texts[kwIdx].replace(kwRe, "").trim();
+        if (!kwBody && kwIdx + 1 < texts.length) {
+          kwBody = texts[kwIdx + 1].trim();
+        }
+        const kws = kwBody
+          .split(/[；;，,、\s]+/)
           .map((s) => s.trim())
           .filter(Boolean);
-        if (kws.length < 3 || kws.length > 6) {
+        if (kws.length > 0 && (kws.length < 3 || kws.length > 6)) {
           addIssue({
             category: "meta",
             action: "comment",
             paraIdx: kwIdx,
             found: `${kws.length} 个`,
             suggest: "3–6 个",
-            before: texts[kwIdx].slice(0, 32),
+            before: kwBody.slice(0, 32),
             after: "",
             message: `模板要求中文关键词 3–6 个，当前识别到 ${kws.length} 个。`
           });
@@ -854,6 +956,9 @@
     const rules = root.CMC_RULES;
     paragraphs.forEach((pEl, pIdx) => {
       const text = getParagraphText(pEl);
+      if (options.meta && !isInsideTableCell(pEl)) {
+        scanAndNormalizeLabels(text, pIdx, edition, addIssue);
+      }
       if (options.punct) scanParagraphPunct(text, pIdx, rules, addIssue);
       if (options.words) scanParagraphWords(text, pIdx, edition, rules, addIssue);
     });
