@@ -2142,20 +2142,21 @@
       // 必备项检查（同步扫描脚注 footnotes.xml 与尾注 endnotes.xml！）
       const lastTopIdx = extraText.lastBodyParaIdx !== undefined ? extraText.lastBodyParaIdx : Math.max(0, texts.length - 1);
       const checks = [
-        [/ORCID/i, "ORCID", `模板硬性要求：须提供第一作者及通信作者的 ORCID 码（可至 www.orcid.org 注册）${hasFootnotes ? "" : "（未检测到脚注内容）"}。`],
-        [/中图分类号/, "中图分类号", "未检测到“中图分类号”，请作者提供；DOI 与文章编号留空由编辑提供。"],
-        [/作者贡献/, "作者贡献度声明", "文末缺少“作者贡献度声明”，请按模板逐位列明作者分工。"],
-        [/生成式人工智能|GenAI/i, "生成式人工智能使用说明", "文末缺少“生成式人工智能使用说明”（未使用/已使用二选一标准模板）。"],
-        [/参考文献/, "参考文献", "未检测到“参考文献”标题；注意本刊要求全文参考文献为尾注并遵循 GB/T 7714-2025。"]
+        [/ORCID/i, "ORCID", "未检测到第一作者及通信作者的 ORCID 码：导出 Word 时已自动在首页脚注补入标准格式，请作者据实填写。", true],
+        [/中图分类号/, "中图分类号", "未检测到“中图分类号”：导出 Word 时已自动在关键词后补入标准元数据行，请作者补充中图分类号（DOI/文章编号由编辑提供）。", true],
+        [/作者贡献/, "作者贡献度声明", "文末缺少“作者贡献度声明”：导出 Word 时已自动补入标准格式（黑体/楷体 10.5 pt），请作者逐位填写。", true],
+        [/生成式人工智能|GenAI/i, "生成式人工智能使用说明", "文末缺少“生成式人工智能使用说明”：导出 Word 时已自动补入二选一标准格式（黑体/楷体 10.5 pt、首行缩进 2 字符），请作者勾选填写。", true],
+        [/参考文献/, "参考文献", "未检测到“参考文献”标题；注意本刊要求全文参考文献为尾注并遵循 GB/T 7714-2025。", false]
       ];
-      for (const [re, label, msg] of checks) {
+      for (const [re, label, msg, willAuto] of checks) {
         if (!re.test(combinedText)) {
           addIssue({
             category: "meta",
             action: "comment",
             paraIdx: lastTopIdx,
+            autoInsertLabel: willAuto ? label : null,
             found: `缺少 ${label}`,
-            suggest: "请作者补全",
+            suggest: willAuto ? "已自动补入标准格式，请作者填空补全" : "请作者补全",
             before: "",
             after: "",
             message: msg
@@ -2179,23 +2180,25 @@
       // 英文版体检（同步扫描脚注与尾注）
       const lastTopIdx = extraText.lastBodyParaIdx !== undefined ? extraText.lastBodyParaIdx : Math.max(0, texts.length - 1);
       const checks = [
-        [/\bAbstract\b/i, "Abstract", "未检测到 Abstract 标题。"],
-        [/\bKeywords?\b/i, "Keywords", "未检测到 Keywords 标题（请选用利于检索与传播的关键词）。"],
-        [/ORCID/i, "ORCID", "模板要求首页脚注包含第一作者与通信作者的 ORCID。"],
-        [/Funding/i, "Funding", "文末建议包含 Funding 声明（如：This study was financed by the grants from ...）。"],
-        [/Ethical approval/i, "Ethical approval", "文末必须包含 Ethical approval（如无人体/动物研究，使用模板固定声明句式）。"],
-        [/Author Contributions/i, "Author Contributions", "文末必须包含 Author Contributions。"],
-        [/Conflicts? of interest/i, "Conflicts of interest", "文末必须包含 Conflicts of interest 声明。"],
-        [/\bReferences?\b/i, "Reference", "未检测到 Reference 章节；非英文/中文文献须附英译标题 + 括号中文原题 + 末尾 Chinese.。"]
+        [/\bAbstract\b/i, "Abstract", "未检测到 Abstract 标题。", false],
+        [/\bKeywords?\b/i, "Keywords", "未检测到 Keywords 标题（请选用利于检索与传播的关键词）。", false],
+        [/ORCID/i, "ORCID", "首页脚注缺少第一作者与通信作者 ORCID：导出 Word 时已自动在首页脚注补入标准格式（8 pt），请作者据实填写。", true],
+        [/\bFunding\b/i, "Funding", "文末缺少 Funding 声明：导出 Word 时已自动补入标准格式（Arial 9.5 pt #952B2C / TNR 10 pt），请作者据实补全。", true],
+        [/Ethical\s+approval/i, "Ethical approval", "文末缺少 Ethical approval：导出 Word 时已自动补入标准声明格式，请作者核对。", true],
+        [/Author\s+Contributions?/i, "Author Contributions", "文末缺少 Author contributions：导出 Word 时已自动补入标准格式，请作者据实填写。", true],
+        [/Declaration\s+of\s+generative\s+AI/i, "Declaration of generative AI", "文末缺少 Declaration of generative AI：导出 Word 时已自动补入标准格式，请作者据实填写。", true],
+        [/Conflicts?\s+of\s+interest/i, "Conflicts of interest", "文末缺少 Conflicts of interest：导出 Word 时已自动补入标准声明格式，请作者核对。", true],
+        [/\bReferences?\b/i, "Reference", "未检测到 Reference 章节；非英文/中文文献须附英译标题 + 括号中文原题 + 末尾 Chinese.。", false]
       ];
-      for (const [re, label, msg] of checks) {
+      for (const [re, label, msg, willAuto] of checks) {
         if (!re.test(combinedText)) {
           addIssue({
             category: "meta",
             action: "comment",
             paraIdx: lastTopIdx,
+            autoInsertLabel: willAuto ? label : null,
             found: `缺少 ${label}`,
-            suggest: "请作者补全",
+            suggest: willAuto ? "已自动补入标准格式，请作者填空补全" : "请作者补全",
             before: "",
             after: "",
             message: msg
@@ -2481,6 +2484,120 @@
     pEl.appendChild(refRun);
   }
 
+  async function ensureFootnotePart(zip) {
+    let fnDoc;
+    const existingFn = zip.file("word/footnotes.xml");
+    let nextFnId = 1;
+    if (existingFn) {
+      fnDoc = parseXml(await existingFn.async("string"));
+      const exNotes = fnDoc.getElementsByTagNameNS(W_NS, "footnote");
+      for (let i = 0; i < exNotes.length; i++) {
+        const nid = parseInt(
+          exNotes[i].getAttributeNS(W_NS, "id") || exNotes[i].getAttribute("w:id") || "0",
+          10
+        );
+        if (!Number.isNaN(nid) && nid >= nextFnId) nextFnId = nid + 1;
+      }
+    } else {
+      fnDoc = parseXml(
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="${W_NS}"><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote></w:footnotes>`
+      );
+    }
+
+    const ctDoc = parseXml(await zip.file("[Content_Types].xml").async("string"));
+    const overrides = ctDoc.getElementsByTagNameNS(CT_NS, "Override");
+    let hasFnCt = false;
+    for (let i = 0; i < overrides.length; i++) {
+      if (overrides[i].getAttribute("PartName") === "/word/footnotes.xml") {
+        hasFnCt = true;
+        break;
+      }
+    }
+    if (!hasFnCt) {
+      const ov = ctDoc.createElementNS(CT_NS, "Override");
+      ov.setAttribute("PartName", "/word/footnotes.xml");
+      ov.setAttribute("ContentType", FOOTNOTES_CONTENT_TYPE);
+      ctDoc.documentElement.appendChild(ov);
+      zip.file("[Content_Types].xml", serializeXml(ctDoc));
+    }
+
+    const relPath = "word/_rels/document.xml.rels";
+    const relDoc = parseXml(await zip.file(relPath).async("string"));
+    const rels = relDoc.getElementsByTagNameNS(REL_NS, "Relationship");
+    let hasFnRel = false;
+    const usedIds = new Set();
+    for (let i = 0; i < rels.length; i++) {
+      usedIds.add(rels[i].getAttribute("Id"));
+      if (rels[i].getAttribute("Type") === FOOTNOTES_REL_TYPE) hasFnRel = true;
+    }
+    if (!hasFnRel) {
+      let ridNum = 1;
+      while (usedIds.has(`rId${ridNum}`)) ridNum++;
+      const rel = relDoc.createElementNS(REL_NS, "Relationship");
+      rel.setAttribute("Id", `rId${ridNum}`);
+      rel.setAttribute("Type", FOOTNOTES_REL_TYPE);
+      rel.setAttribute("Target", "footnotes.xml");
+      relDoc.documentElement.appendChild(rel);
+      zip.file(relPath, serializeXml(relDoc));
+    }
+
+    return { fnDoc, nextFnId };
+  }
+
+  function makeFootnotePara(fnDoc, text, opts, insMeta) {
+    const p = wEl(fnDoc, "p");
+    setParaStyle(fnDoc, p, {
+      jc: "left",
+      lineSpacing: opts.lineSpacing || 220,
+      firstLineTwips: 0
+    });
+    const r = wEl(fnDoc, "r");
+    const rPr = wEl(fnDoc, "rPr");
+    setRunStyle(fnDoc, rPr, {
+      asciiFont: opts.asciiFont,
+      eastAsiaFont: opts.eastAsiaFont || "宋体",
+      sizePt: opts.sizePt
+    });
+    r.appendChild(rPr);
+    const t = wEl(fnDoc, "t");
+    t.setAttributeNS(XML_NS, "xml:space", "preserve");
+    t.textContent = text;
+    r.appendChild(t);
+    if (insMeta) {
+      const ins = wEl(fnDoc, "ins");
+      ins.setAttributeNS(W_NS, "w:id", String(insMeta.revIdObj.value++));
+      ins.setAttributeNS(W_NS, "w:author", insMeta.author);
+      ins.setAttributeNS(W_NS, "w:date", insMeta.dateIso);
+      ins.appendChild(r);
+      p.appendChild(ins);
+    } else {
+      p.appendChild(r);
+    }
+    return p;
+  }
+
+  function attachFootnoteRef(xmlDoc, anchorPara, fnId) {
+    const refRun = wEl(xmlDoc, "r");
+    const refRpr = wEl(xmlDoc, "rPr");
+    const va = wEl(xmlDoc, "vertAlign");
+    va.setAttributeNS(W_NS, "w:val", "superscript");
+    refRpr.appendChild(va);
+    refRun.appendChild(refRpr);
+    const fnRef = wEl(xmlDoc, "footnoteReference");
+    fnRef.setAttributeNS(W_NS, "w:id", String(fnId));
+    refRun.appendChild(fnRef);
+    anchorPara.appendChild(refRun);
+  }
+
+  function findFirstContentFootnote(fnDoc) {
+    const fns = fnDoc.getElementsByTagNameNS(W_NS, "footnote");
+    for (let i = 0; i < fns.length; i++) {
+      const type = fns[i].getAttributeNS(W_NS, "type") || fns[i].getAttribute("w:type") || "";
+      if (type !== "separator" && type !== "continuationSeparator") return fns[i];
+    }
+    return null;
+  }
+
   const EN_BACK_SPLIT_RE = /(Notes|Funding|Ethical\s+approval|Author\s+contributions?|Declaration\s+of\s+generative\s+AI(?:\s+and\s+AI-assisted\s+technologies\s+in\s+the\s+writing\s+process)?|Conflicts?\s+of\s+interest|Acknowledgments?|References?)/i;
 
   function splitSoftBreakBackMatterParagraphs(xmlDoc, body) {
@@ -2628,6 +2745,7 @@
     const revIdObj = { value: 100 };
     let commentId = 1;
     const commentStore = [];
+    const suppressedAutoLabels = new Set();
 
     // 1. 套用版式（已出版样刊 PDF 版式：字体/字号/行距/对齐/三线表/分栏）
     if (options.format) {
@@ -3242,6 +3360,66 @@
         }
       }
 
+      // 英文版已出版样刊 PDF：若全文及脚注仍缺少 ORCID，先在首页脚注自动补入标准格式（8 pt，原生 <w:ins>），再批注请作者据实填写
+      if (edition === "en") {
+        const bodyTxtNow = (() => {
+          const arr = [];
+          for (let i = 0; i < body.childNodes.length; i++) {
+            const n = body.childNodes[i];
+            if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === "p") arr.push(getParagraphText(n));
+          }
+          return arr.join("\n");
+        })();
+        const existingFnTxt = zip.file("word/footnotes.xml")
+          ? getParagraphText(parseXml(await zip.file("word/footnotes.xml").async("string")).documentElement)
+          : "";
+        if (!/ORCID/i.test(bodyTxtNow + "\n" + existingFnTxt)) {
+          const anchorP = enAuthorPara || paragraphs.find((p) => !isInsideTableCell(p) && getParagraphText(p).trim());
+          if (anchorP) {
+            const { fnDoc, nextFnId } = await ensureFootnotePart(zip);
+            const existingFirst = findFirstContentFootnote(fnDoc);
+            const insMeta = { revIdObj, author, dateIso };
+            const fnStyle = { asciiFont: spec.headingAsciiFont || "Arial", eastAsiaFont: "宋体", sizePt: spec.footnoteSizePt || 8, lineSpacing: 220 };
+            if (existingFirst) {
+              const exText = getParagraphText(existingFirst);
+              const linesToAdd = /(?:First|Corresponding)\s+author/i.test(exText)
+                ? ["ORCID: [0000-0000-0000-0000]"]
+                : [
+                    "First author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+                    "ORCID: [0000-0000-0000-0000]",
+                    "✉ Corresponding author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+                    "ORCID: [0000-0000-0000-0000]"
+                  ];
+              for (const ln of linesToAdd) existingFirst.appendChild(makeFootnotePara(fnDoc, ln, fnStyle, insMeta));
+            } else {
+              const fnEl = wEl(fnDoc, "footnote");
+              fnEl.setAttributeNS(W_NS, "w:id", String(nextFnId));
+              const linesToAdd = [
+                "1 [Department, Institution, City Postcode, Country]",
+                "First author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+                "ORCID: [0000-0000-0000-0000]",
+                "✉ Corresponding author: [SURNAME Given], [Title], E-mail: [Please fill in]",
+                "ORCID: [0000-0000-0000-0000]"
+              ];
+              for (const ln of linesToAdd) fnEl.appendChild(makeFootnotePara(fnDoc, ln, fnStyle, insMeta));
+              fnDoc.documentElement.appendChild(fnEl);
+              attachFootnoteRef(xmlDoc, anchorP, nextFnId);
+            }
+            zip.file("word/footnotes.xml", serializeXml(fnDoc));
+            suppressedAutoLabels.add("ORCID");
+            if (options.comments) {
+              addCommentToParagraph(
+                xmlDoc,
+                anchorP,
+                commentId++,
+                "已按已出版 PDF 标准在首页脚注自动补入第一作者/通信作者及 ORCID 格式（8 pt），请作者据实补全（可至 www.orcid.org 免费注册）。",
+                commentStore
+              );
+            }
+          }
+        }
+      }
+
       // 英文版已出版样刊 PDF：标题/作者/摘要通栏（单栏），Keywords 后通过连续分节符切换正文双栏
       // 重要（ECMA-376 §17.6.22）：<w:type w:val="continuous"/> 必须写在“下一节”（body/sectPr，双栏正文）上，
       // 而不是第一节（enKeywordsPara 的 pPr/sectPr）上，否则 Word 会把双栏正文默认另起新页放到第 2 页！
@@ -3565,6 +3743,71 @@
       const sectPr = wFirst(body, "sectPr");
       const insertBeforeNode = refHeadingP || sectPr || null;
 
+      // 中文版：若缺少“中图分类号”，自动在关键词行后补入标准元数据行（9 pt，原生 <w:ins>）
+      if (!/中图分类号/.test(allBodyText)) {
+        const kwP = latestParas.find((p) => /^\s*(?:\[|【)?\s*关\s*键\s*词/.test(getParagraphText(p).trim()));
+        const anchorAfter = kwP ? kwP.nextSibling : null;
+        if (kwP) {
+          const metaRunOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.zhMetaSizePt || 9, bold: false };
+          const makeMetaInsPara = (txt) => {
+            const p = wEl(xmlDoc, "p");
+            setParaStyle(xmlDoc, p, { lineSpacing: 270, jc: "both", firstLineChars: 0 });
+            const pPr = getOrCreateChild(xmlDoc, p, "pPr", true);
+            setRunStyle(xmlDoc, getOrCreateChild(xmlDoc, pPr, "rPr", false), metaRunOpts, false);
+            sortChildrenByOrder(pPr, PPR_ORDER);
+            appendIns(xmlDoc, p, txt, revIdObj.value++, author, dateIso, (() => {
+              const rp = wEl(xmlDoc, "rPr");
+              setRunStyle(xmlDoc, rp, metaRunOpts, false);
+              return rp;
+            })());
+            return p;
+          };
+          const toIns = [];
+          if (!/DOI\s*[：:]/i.test(allBodyText)) toIns.push(makeMetaInsPara("DOI：（编辑提供）"));
+          const clcP = makeMetaInsPara("中图分类号：（请作者提供） 文献标志码：A 文章编号：（编辑提供）");
+          toIns.push(clcP);
+          for (const node of toIns) body.insertBefore(node, anchorAfter);
+          suppressedAutoLabels.add("中图分类号");
+          if (options.comments) {
+            addCommentToParagraph(xmlDoc, clcP, commentId++, "已按已出版 PDF 标准自动补入中图分类号元数据行（9 pt），请作者提供中图分类号（DOI 与文章编号由编辑提供）。", commentStore);
+          }
+        }
+      }
+
+      // 中文版：若全文及脚注均缺少 ORCID，自动在首页脚注补入标准格式（9 pt，原生 <w:ins>）
+      const zhFnTxtNow = zip.file("word/footnotes.xml")
+        ? getParagraphText(parseXml(await zip.file("word/footnotes.xml").async("string")).documentElement)
+        : "";
+      if (!/ORCID/i.test(allBodyText + "\n" + zhFnTxtNow)) {
+        const titleP = latestParas.find((p) => getParagraphText(p).trim().length > 0);
+        if (titleP) {
+          const { fnDoc, nextFnId } = await ensureFootnotePart(zip);
+          const existingFirst = findFirstContentFootnote(fnDoc);
+          const insMeta = { revIdObj, author, dateIso };
+          const fnStyle = { asciiFont: "Times New Roman", eastAsiaFont: "宋体", sizePt: spec.footnoteSizePt || 9, lineSpacing: 240 };
+          const placeholderLines = [];
+          if (!/基金项目/.test(allBodyText + "\n" + zhFnTxtNow)) {
+            placeholderLines.push("[基金项目] 基金类别（项目编号，不超过 3 个）");
+          }
+          placeholderLines.push("[第一作者] 姓名（ORCID: 0000-0000-0000-0000），职称；E-mail: 请填写");
+          placeholderLines.push("[通信作者] 姓名（ORCID: 0000-0000-0000-0000），职称；E-mail: 请填写");
+          if (existingFirst) {
+            for (const ln of placeholderLines) existingFirst.appendChild(makeFootnotePara(fnDoc, ln, fnStyle, insMeta));
+          } else {
+            const fnEl = wEl(fnDoc, "footnote");
+            fnEl.setAttributeNS(W_NS, "w:id", String(nextFnId));
+            for (const ln of placeholderLines) fnEl.appendChild(makeFootnotePara(fnDoc, ln, fnStyle, insMeta));
+            fnDoc.documentElement.appendChild(fnEl);
+            attachFootnoteRef(xmlDoc, titleP, nextFnId);
+          }
+          zip.file("word/footnotes.xml", serializeXml(fnDoc));
+          suppressedAutoLabels.add("ORCID");
+          if (options.comments) {
+            addCommentToParagraph(xmlDoc, titleP, commentId++, "已按已出版 PDF 标准在首页脚注自动补入基金/作者及 ORCID 格式（9 pt），请作者据实补全（可至 www.orcid.org 免费注册）。", commentStore);
+          }
+        }
+      }
+
       function makeTemplatePara(text, isHeading) {
         const p = wEl(xmlDoc, "p");
         const szPt = isHeading ? (spec.backHeadingSizePt || 10.5) : (spec.backBodySizePt || 10.5);
@@ -3585,30 +3828,30 @@
         setRunStyle(xmlDoc, pRpr, runOpts, false);
         sortChildrenByOrder(pPr, PPR_ORDER);
 
-        const r = wEl(xmlDoc, "r");
         const rPr = wEl(xmlDoc, "rPr");
         setRunStyle(xmlDoc, rPr, runOpts, false);
-        r.appendChild(rPr);
-        const t = wEl(xmlDoc, "t");
-        t.setAttributeNS(XML_NS, "xml:space", "preserve");
-        t.textContent = text;
-        r.appendChild(t);
-        p.appendChild(r);
+        appendIns(xmlDoc, p, text, revIdObj.value++, author, dateIso, rPr);
         return p;
       }
 
       if (!/作者贡献/.test(allBodyText)) {
+        const hP = makeTemplatePara("作者贡献度声明", true);
         const nodes = [
-          makeTemplatePara("作者贡献度声明", true),
+          hP,
           makeTemplatePara("作者1：", false),
           makeTemplatePara("作者2：", false),
           makeTemplatePara("通信作者：", false)
         ];
         for (const n of nodes) body.insertBefore(n, insertBeforeNode);
+        suppressedAutoLabels.add("作者贡献度声明");
+        if (options.comments) {
+          addCommentToParagraph(xmlDoc, hP, commentId++, "已按已出版 PDF 标准自动补入“作者贡献度声明”格式（黑体/楷体 10.5 pt），请作者逐位填写。", commentStore);
+        }
       }
       if (!/生成式人工智能|GenAI/i.test(allBodyText)) {
+        const hP = makeTemplatePara("生成式人工智能使用说明（请根据实际情况，按照以下模版填写）", true);
         const nodes = [
-          makeTemplatePara("生成式人工智能使用说明（请根据实际情况，按照以下模版填写）", true),
+          hP,
           makeTemplatePara("1.未使用任何GenAI工具。", false),
           makeTemplatePara(
             "2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。",
@@ -3616,6 +3859,10 @@
           )
         ];
         for (const n of nodes) body.insertBefore(n, insertBeforeNode);
+        suppressedAutoLabels.add("生成式人工智能使用说明");
+        if (options.comments) {
+          addCommentToParagraph(xmlDoc, hP, commentId++, "已按已出版 PDF 标准自动补入“生成式人工智能使用说明”格式（黑体/楷体 10.5 pt、首行缩进 2 字符），请作者据实勾选填写。", commentStore);
+        }
       }
     }
 
@@ -3663,24 +3910,23 @@
         setRunStyle(xmlDoc, pRpr, runOpts, false);
         sortChildrenByOrder(pPr, PPR_ORDER);
 
-        const r = wEl(xmlDoc, "r");
         const rPr = wEl(xmlDoc, "rPr");
         setRunStyle(xmlDoc, rPr, runOpts, false);
-        r.appendChild(rPr);
-        const t = wEl(xmlDoc, "t");
-        t.setAttributeNS(XML_NS, "xml:space", "preserve");
-        t.textContent = text;
-        r.appendChild(t);
-        p.appendChild(r);
+        appendIns(xmlDoc, p, text, revIdObj.value++, author, dateIso, rPr);
         return p;
       }
 
       const missingBlocks = [];
       if (!/\bFunding\b/i.test(allEnText)) {
-        missingBlocks.push(["Funding", "This study was financed by the grants from XXX (No.XXXXX)"]);
+        missingBlocks.push([
+          "Funding",
+          "Funding",
+          "This study was financed by the grants from [Funding Agency] (No. [Grant Number])."
+        ]);
       }
       if (!/Ethical\s+approval/i.test(allEnText)) {
         missingBlocks.push([
+          "Ethical approval",
           "Ethical approval",
           "This study does not contain any studies with human or animal subjects performed by any of the authors."
         ]);
@@ -3688,18 +3934,39 @@
       if (!/Author\s+Contributions?/i.test(allEnText)) {
         missingBlocks.push([
           "Author Contributions",
-          "XXX drafted and revised the manuscript, XXX participated in data analysis, participated in research design"
+          "Author contributions",
+          "[SURNAME Given] participated in the research design and the writing of the paper. [SURNAME Given] participated in data analysis and revision of the manuscript."
+        ]);
+      }
+      if (!/Declaration\s+of\s+generative\s+AI/i.test(allEnText)) {
+        missingBlocks.push([
+          "Declaration of generative AI",
+          "Declaration of generative AI and AI-assisted technologies in the writing process",
+          "During the preparation of this work, the author(s) did not use any generative AI or AI-assisted technologies (or specify tool name and purpose). After using this tool/service, the author(s) reviewed and edited the content as needed and take(s) full responsibility for the content of the publication."
         ]);
       }
       if (!/Conflicts?\s+of\s+interest/i.test(allEnText)) {
         missingBlocks.push([
           "Conflicts of interest",
+          "Conflicts of interest",
           "The author(s) declare(s) no financial or other conflicts of interest."
         ]);
       }
-      for (const [heading, line] of missingBlocks) {
-        body.insertBefore(makeEnPara(heading, true), enBefore);
-        body.insertBefore(makeEnPara(line, false), enBefore);
+      for (const [labelKey, heading, line] of missingBlocks) {
+        const hP = makeEnPara(heading, true);
+        const bP = makeEnPara(line, false);
+        body.insertBefore(hP, enBefore);
+        body.insertBefore(bP, enBefore);
+        suppressedAutoLabels.add(labelKey);
+        if (options.comments) {
+          addCommentToParagraph(
+            xmlDoc,
+            hP,
+            commentId++,
+            `已按已出版 PDF 标准自动补入 ${heading} 格式（Arial 9.5 pt #952B2C / Times New Roman 10 pt），请作者据实补全。`,
+            commentStore
+          );
+        }
       }
     }
 
@@ -3913,7 +4180,9 @@
         if (!pEl || !pEl.parentNode) continue;
         // 将同段内的多条 ref 提示分组汇总，保持 Word 批注清爽易读
         const refItems = list.filter((it) => it.category === "ref");
-        const otherItems = list.filter((it) => it.category !== "ref");
+        const otherItems = list.filter(
+          (it) => it.category !== "ref" && !(it.autoInsertLabel && suppressedAutoLabels.has(it.autoInsertLabel))
+        );
         if (otherItems.length) {
           const msg = otherItems
             .map((it, idx) => `${otherItems.length > 1 ? `(${idx + 1}) ` : ""}${it.message}${it.found ? `［${it.found} → ${it.suggest}］` : ""}`)
