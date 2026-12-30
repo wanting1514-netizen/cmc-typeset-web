@@ -215,9 +215,34 @@
     for (const n of nodes) parent.appendChild(n);
   }
 
-  function setRunStyle(xmlDoc, rPr, opts) {
-    if (opts.asciiFont || opts.eastAsiaFont) {
+  function isSymbolOrEmojiRun(rEl) {
+    const rPr = wFirst(rEl, "rPr");
+    if (rPr) {
+      const rFonts = wFirst(rPr, "rFonts");
+      if (rFonts) {
+        const asc = rFonts.getAttributeNS(W_NS, "ascii") || rFonts.getAttribute("w:ascii") || "";
+        const hAnsi = rFonts.getAttributeNS(W_NS, "hAnsi") || rFonts.getAttribute("w:hAnsi") || "";
+        if (/Emoji|Symbol|Wingdings|Webdings/i.test(asc) || /Emoji|Symbol|Wingdings|Webdings/i.test(hAnsi)) {
+          return true;
+        }
+      }
+    }
+    const tNodes = rEl.getElementsByTagNameNS(W_NS, "t");
+    let txt = "";
+    for (let i = 0; i < tNodes.length; i++) txt += tNodes[i].textContent || "";
+    const trimmed = txt.trim();
+    if (trimmed && /^[✉\u2709\u2600-\u27bf\ufe0f]+$/.test(trimmed)) return true;
+    return false;
+  }
+
+  function setRunStyle(xmlDoc, rPr, opts, skipFonts) {
+    if (!skipFonts && (opts.asciiFont || opts.eastAsiaFont)) {
       const rFonts = getOrCreateChild(xmlDoc, rPr, "rFonts", true);
+      // 清除主题字体属性，避免 Word/WPS 用 Theme 字体覆盖显式设置的字体
+      for (const themeAttr of ["asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"]) {
+        rFonts.removeAttributeNS(W_NS, themeAttr);
+        rFonts.removeAttribute(`w:${themeAttr}`);
+      }
       if (opts.asciiFont) {
         rFonts.setAttributeNS(W_NS, "w:ascii", opts.asciiFont);
         rFonts.setAttributeNS(W_NS, "w:hAnsi", opts.asciiFont);
@@ -231,10 +256,15 @@
       for (const tag of ["b", "bCs"]) {
         const existing = wFirst(rPr, tag);
         if (opts.bold) {
-          if (!existing) rPr.appendChild(wEl(xmlDoc, tag));
-          else existing.removeAttributeNS(W_NS, "val");
-        } else if (existing) {
-          rPr.removeChild(existing);
+          const el = existing || wEl(xmlDoc, tag);
+          if (!existing) rPr.appendChild(el);
+          el.removeAttributeNS(W_NS, "val");
+          el.removeAttribute("w:val");
+        } else {
+          // 显式写 val="0" 以覆盖段落样式继承的加粗
+          const el = existing || wEl(xmlDoc, tag);
+          if (!existing) rPr.appendChild(el);
+          el.setAttributeNS(W_NS, "w:val", "0");
         }
       }
     }
@@ -263,8 +293,11 @@
       const ind = getOrCreateChild(xmlDoc, pPr, "ind", false);
       if (opts.firstLineChars === 0) {
         ind.removeAttributeNS(W_NS, "firstLineChars");
+        ind.removeAttribute("w:firstLineChars");
         ind.setAttributeNS(W_NS, "w:firstLine", "0");
       } else {
+        ind.removeAttributeNS(W_NS, "firstLine");
+        ind.removeAttribute("w:firstLine");
         ind.setAttributeNS(W_NS, "w:firstLineChars", String(opts.firstLineChars));
       }
     }
@@ -552,6 +585,22 @@
     return entry.async("string").then((xmlStr) => {
       try {
         const doc = parseXml(xmlStr);
+        if (path === "word/endnotes.xml") {
+          const notes = doc.getElementsByTagNameNS(W_NS, "endnote");
+          const lines = [];
+          let seq = 0;
+          for (let i = 0; i < notes.length; i++) {
+            const n = notes[i];
+            const type = n.getAttributeNS(W_NS, "type") || n.getAttribute("w:type") || "";
+            if (type === "separator" || type === "continuationSeparator") continue;
+            const ps = n.getElementsByTagNameNS(W_NS, "p");
+            for (let pi = 0; pi < ps.length; pi++) {
+              const txt = extractNoteParagraphText(ps[pi], () => String(++seq)).trim();
+              if (txt) lines.push(txt);
+            }
+          }
+          return lines.join("\n");
+        }
         const nodes = doc.getElementsByTagNameNS(W_NS, "t");
         const parts = [];
         for (let i = 0; i < nodes.length; i++) parts.push(nodes[i].textContent || "");
@@ -560,6 +609,123 @@
         return "";
       }
     });
+  }
+
+  function extractNoteParagraphText(pEl, nextSeqFn) {
+    const parts = [];
+    function walk(node) {
+      if (!node || node.nodeType !== 1) return;
+      if (node.namespaceURI === W_NS) {
+        if (node.localName === "del") return;
+        if (node.localName === "t") {
+          parts.push(node.textContent || "");
+          return;
+        }
+        if (node.localName === "endnoteRef") {
+          parts.push(nextSeqFn ? nextSeqFn() : "1");
+          return;
+        }
+      }
+      for (let i = 0; i < node.childNodes.length; i++) {
+        walk(node.childNodes[i]);
+      }
+    }
+    walk(pEl);
+    return parts.join("");
+  }
+
+  function parseNumberingMap(zip) {
+    const entry = zip.file("word/numbering.xml");
+    if (!entry) return Promise.resolve({ numToAbs: new Map(), absLevels: new Map() });
+    return entry.async("string").then((xmlStr) => {
+      const numToAbs = new Map();
+      const absLevels = new Map();
+      try {
+        const doc = parseXml(xmlStr);
+        const absNodes = doc.getElementsByTagNameNS(W_NS, "abstractNum");
+        for (let i = 0; i < absNodes.length; i++) {
+          const absEl = absNodes[i];
+          const absId =
+            absEl.getAttributeNS(W_NS, "abstractNumId") ||
+            absEl.getAttribute("w:abstractNumId");
+          if (absId === null || absId === undefined || absId === "") continue;
+          const lvls = wChildren(absEl, "lvl");
+          const lvlMap = new Map();
+          for (const lvl of lvls) {
+            const ilvl = lvl.getAttributeNS(W_NS, "ilvl") || lvl.getAttribute("w:ilvl") || "0";
+            const nfEl = wFirst(lvl, "numFmt");
+            const ltEl = wFirst(lvl, "lvlText");
+            const numFmt = nfEl ? nfEl.getAttributeNS(W_NS, "val") || nfEl.getAttribute("w:val") || "" : "";
+            const lvlText = ltEl ? ltEl.getAttributeNS(W_NS, "val") || ltEl.getAttribute("w:val") || "" : "";
+            lvlMap.set(String(ilvl), { numFmt, lvlText });
+          }
+          absLevels.set(String(absId), lvlMap);
+        }
+        const numNodes = doc.getElementsByTagNameNS(W_NS, "num");
+        for (let i = 0; i < numNodes.length; i++) {
+          const numEl = numNodes[i];
+          const numId = numEl.getAttributeNS(W_NS, "numId") || numEl.getAttribute("w:numId");
+          const absRef = wFirst(numEl, "abstractNumId");
+          const absId = absRef ? absRef.getAttributeNS(W_NS, "val") || absRef.getAttribute("w:val") : null;
+          if (numId && absId !== null) numToAbs.set(String(numId), String(absId));
+        }
+      } catch (_) {
+        // ignore invalid numbering.xml
+      }
+      return { numToAbs, absLevels };
+    });
+  }
+
+  function getAutoHeadingLevel(pEl, numberingMap, edition) {
+    if (!pEl) return null;
+    const text = getParagraphText(pEl).trim();
+    if (!text || text.length > 60) return null;
+    if (/^(?:\[|【)?\s*摘\s*要|^(?:\[|【)?\s*关\s*键\s*词|^DOI\s*[：:.]|^中图分类号\s*[：:.]/i.test(text)) {
+      return null;
+    }
+    const pPr = wFirst(pEl, "pPr");
+    if (!pPr) return null;
+
+    // 1. 检查 Word 自动编号 w:numPr
+    const numPr = wFirst(pPr, "numPr");
+    if (numPr && numberingMap) {
+      const nidEl = wFirst(numPr, "numId");
+      const ilvlEl = wFirst(numPr, "ilvl");
+      const numId = nidEl ? nidEl.getAttributeNS(W_NS, "val") || nidEl.getAttribute("w:val") : null;
+      const ilvl = ilvlEl ? ilvlEl.getAttributeNS(W_NS, "val") || ilvlEl.getAttribute("w:val") || "0" : "0";
+      if (numId && numberingMap.numToAbs.has(String(numId))) {
+        const absId = numberingMap.numToAbs.get(String(numId));
+        const lvlMap = numberingMap.absLevels.get(absId);
+        const info = lvlMap && (lvlMap.get(String(ilvl)) || lvlMap.get("0"));
+        if (info) {
+          if (edition === "zh") {
+            if (/、/.test(info.lvlText)) return "h1";
+            if (/[（(]/.test(info.lvlText)) return "h2";
+            if (/%1\./.test(info.lvlText)) return "h3";
+          } else {
+            if (/%1\.%2\.%3/.test(info.lvlText)) return "h3";
+            if (/%1\.%2/.test(info.lvlText)) return "h2";
+            if (/%1/.test(info.lvlText)) return "h1";
+          }
+        }
+      }
+    }
+
+    // 2. 回退：pStyle / outlineLvl
+    const pStyleEl = wFirst(pPr, "pStyle");
+    const pStyle = pStyleEl ? pStyleEl.getAttributeNS(W_NS, "val") || pStyleEl.getAttribute("w:val") || "" : "";
+    if (/^(?:Heading|标题\s*)1$/i.test(pStyle)) return "h1";
+    if (/^(?:Heading|标题\s*)2$/i.test(pStyle)) return "h2";
+    if (/^(?:Heading|标题\s*)3$/i.test(pStyle)) return "h3";
+
+    const olEl = wFirst(pPr, "outlineLvl");
+    if (olEl) {
+      const ov = olEl.getAttributeNS(W_NS, "val") || olEl.getAttribute("w:val");
+      if (ov === "0") return "h1";
+      if (ov === "1") return "h2";
+      if (ov === "2") return "h3";
+    }
+    return null;
   }
 
   // 宽松识别并自动规范化“不规范标签”的正则表
@@ -633,17 +799,20 @@
   ]);
 
   function toEnTitleCase(str) {
-    const parts = str.split(/(\s+|-)/);
+    // 仅按空白分词，不拆连字符，避免把 Festival-related 改成 Festival-Related
+    const parts = str.split(/(\s+)/);
     let wordIdx = 0;
+    let prevEndedMajor = false;
     return parts
       .map((tok) => {
-        if (/^\s+$/.test(tok) || tok === "-") return tok;
-        const isFirst = wordIdx === 0;
+        if (/^\s+$/.test(tok)) return tok;
+        const isFirst = wordIdx === 0 || prevEndedMajor;
         wordIdx++;
-        // 保留全大写缩写（如 TCM, AI, DOI）或含大写字母的专有名词
-        if (/^[A-Z0-9]{2,}$/.test(tok) || /[a-z][A-Z]/.test(tok)) return tok;
-        const lower = tok.toLowerCase();
-        if (!isFirst && EN_MINOR_WORDS.has(lower)) return lower;
+        prevEndedMajor = /[:?!—–]$/.test(tok);
+        // 保留全大写缩写（如 TCM, AI, DOI）或驼峰专有名词
+        if (/^[A-Z0-9]{2,}[:;,.)]?$/.test(tok) || /[a-z][A-Z]/.test(tok)) return tok;
+        const cleanLower = tok.toLowerCase().replace(/[:;,.)]+$/, "");
+        if (!isFirst && EN_MINOR_WORDS.has(cleanLower)) return tok.toLowerCase();
         if (/^[a-z]/.test(tok)) return tok[0].toUpperCase() + tok.slice(1);
         return tok;
       })
@@ -1030,15 +1199,19 @@
         message: "英文刊模板规定：(Note N) 须置于标点符号之前。"
       });
     }
-    // 3. 文末区块规范标题
+    // 3. 文末区块规范标题（References / Reference、Author contributions / Author Contributions 均视为合法）
     const enBackNorms = [
-      [/^Acknowledg(?:e)?ments?[：:]?\s*$/i, "Acknowledgments"],
+      [/^Acknowleg(?:e)?ments?[：:]?\s*$/i, "Acknowledgments"],
+      [/^Acknowledg(?:e)?ments?[：:]\s*$/i, "Acknowledgments"],
       [/^Ethics?\s+approval[：:]?\s*$/i, "Ethical approval"],
       [/^Ethical\s+approval[：:]\s*$/i, "Ethical approval"],
-      [/^Author\s+contributions?[：:]?\s*$/i, "Author Contributions"],
-      [/^Conflicts?\s+of\s+interests?[：:]?\s*$/i, "Conflicts of interest"],
+      [/^Author\s+contribution[：:]?\s*$/i, "Author contributions"],
+      [/^Author\s+contributions[：:]\s*$/i, "Author contributions"],
+      [/^Conflicts?\s+of\s+interests[：:]?\s*$/i, "Conflicts of interest"],
+      [/^Conflict\s+of\s+interest[：:]?\s*$/i, "Conflicts of interest"],
+      [/^Conflicts\s+of\s+interest[：:]\s*$/i, "Conflicts of interest"],
       [/^Funding[：:]\s*$/i, "Funding"],
-      [/^References?[：:]?\s*$/i, "Reference"]
+      [/^References?[：:]\s*$/i, "References"]
     ];
     for (const [re, std] of enBackNorms) {
       if (re.test(s) && s !== std) {
@@ -1129,7 +1302,12 @@
     if (/^Figure\s+\d+/i.test(s) && s.length <= 260) return "en_figure_caption";
     if (/^Table\s+\d+/i.test(s) && s.length <= 260) return "en_table_caption";
     if (/^Note\s+\d+\./i.test(s)) return "en_note_item";
-    if (/^(Notes|Funding|Ethical approval|Author contributions?|Declaration of generative AI.*|Conflicts? of interest|Acknowledgments?|References?)\s*$/i.test(s)) {
+    // 仅匹配独立成行的文末标题（不误伤包含软换行的混合段如 "None.\nEthical approval"）
+    if (
+      !/\n/.test(s) &&
+      s.length <= 100 &&
+      /^(Notes|Funding|Ethical approval|Author contributions?|Declaration of generative AI.*|Conflicts? of interest|Acknowledgments?|References?)\s*$/i.test(s)
+    ) {
       return "en_back_heading";
     }
     if (/^\d+\.\d+\.\d+\s+/.test(s) && s.length <= 120) return "h3";
@@ -1137,8 +1315,10 @@
     if (/^\d+\.?\s+[A-Z]/.test(s) && s.split(/\s+/).length <= 18 && s.length <= 140) return "h1";
 
     if (!ctx.inBody) {
-      if (!ctx.seenEnTitle && /[A-Za-z]/.test(s) && s.length <= 180) {
+      if (!ctx.seenEnTitle && /[A-Za-z]/.test(s) && s.length <= 220) {
         ctx.seenEnTitle = true;
+        // 若标题段内通过软换行已包含中文副题名，同步标记 seenZhTitle，防止作者行被误判为副题名
+        if (/[\u4e00-\u9fff]/.test(s)) ctx.seenZhTitle = true;
         return "en_title";
       }
       if (!ctx.seenZhTitle && /[\u4e00-\u9fff]/.test(s) && !/[A-Za-z]{4,}/.test(s) && s.length <= 80) {
@@ -1155,7 +1335,7 @@
     return "body";
   }
 
-  function classifyZhParagraph(text, ctx) {
+  function classifyZhParagraph(text, ctx, pEl, numberingMap) {
     const s = text.trim();
     if (!s) return "empty";
     if (/^(?:\[|【)?\s*摘\s*要\s*(?:\]|】)?(?:\s|[：:.;,、]|$)/.test(s)) return "zh_abstract";
@@ -1172,6 +1352,10 @@
     if (/^[一二三四五六七八九十]+、/.test(s) && s.length <= 60) return "h1";
     if (/^（[一二三四五六七八九十]+）/.test(s) && s.length <= 60) return "h2";
     if (/^\d+[.．]\s*[^\d]/.test(s) && s.length <= 60) return "h3";
+
+    // 识别 Word 自动编号标题（w:numPr）及标题样式 / 大纲级别
+    const autoLevel = getAutoHeadingLevel(pEl, numberingMap, "zh");
+    if (autoLevel) return autoLevel;
 
     // 首页头部区域（正文一级标题与英文摘要之前）
     if (!ctx.inBody) {
@@ -1205,17 +1389,32 @@
         const doc = parseXml(xmlStr);
         const notes = doc.getElementsByTagNameNS(W_NS, "endnote");
         const out = [];
+        let seq = 0;
         for (let i = 0; i < notes.length; i++) {
           const n = notes[i];
           const id = n.getAttributeNS(W_NS, "id") || n.getAttribute("w:id") || String(i);
           const type = n.getAttributeNS(W_NS, "type") || n.getAttribute("w:type") || "";
           // 跳过 Word 内置分隔符 endnote (separator / continuationSeparator)
           if (type === "separator" || type === "continuationSeparator") continue;
-          const tNodes = n.getElementsByTagNameNS(W_NS, "t");
-          const parts = [];
-          for (let j = 0; j < tNodes.length; j++) parts.push(tNodes[j].textContent || "");
-          const text = parts.join("").trim();
-          if (text) out.push({ source: "endnote", id, text });
+          const ps = n.getElementsByTagNameNS(W_NS, "p");
+          const lines = [];
+          let assigned = false;
+          for (let pi = 0; pi < ps.length; pi++) {
+            const pText = extractNoteParagraphText(ps[pi], () => {
+              if (!assigned) {
+                seq++;
+                assigned = true;
+              }
+              return String(seq);
+            }).trim();
+            if (!pText) continue;
+            // 跳过仅写“参考文献”/“References”的尾注标题段
+            if (/^(?:参考文献|References?)\s*[：:.。]?$/i.test(pText)) continue;
+            lines.push(pText);
+          }
+          if (lines.length) {
+            out.push({ source: "endnote", id, text: lines.join(" ").trim() });
+          }
         }
         return out;
       } catch (_) {
@@ -1236,6 +1435,22 @@
       }
       if (inRefs) {
         if (/^(?:作者贡献|生成式人工智能|致谢|附录|（本文编辑)/.test(t)) {
+          inRefs = false;
+          return;
+        }
+        // 遇到后置英文摘要块（【Abstract】/【Keywords】）即停止收集参考文献
+        if (/^(?:\[|【)?\s*(?:Abstract|Keywords?)\s*(?:\]|】)?/i.test(t)) {
+          inRefs = false;
+          return;
+        }
+        // 遇到纯英文标题/作者行（不含文献类型标识、无句末句点、无年份页码）也停止
+        if (
+          !/[\u4e00-\u9fff]/.test(t) &&
+          !GBT_TYPE_RE.test(t) &&
+          !/^\[\d*\]/.test(t) &&
+          !/\b(18|19|20)\d{2}\b/.test(t) &&
+          !/[.。]$/.test(t)
+        ) {
           inRefs = false;
           return;
         }
@@ -1347,10 +1562,10 @@
         });
       }
 
-      // 4. 期刊 [J] 著录完整性（年、卷/期、页码）
+      // 4. 期刊 [J] 著录完整性（年、卷/期、页码）——兼容 年,卷(期) 与 年(期)
       if (/\[J(?:\/OL)?\]/.test(text)) {
         const hasYear = /\b(18|19|20)\d{2}\b/.test(text);
-        const hasVolIssue = /\b(18|19|20)\d{2}\s*[,;]\s*(?:\d+\s*)?\(\s*[\d\-]+\s*\)/.test(text);
+        const hasVolIssue = /\b(18|19|20)\d{2}\s*(?:,\s*\d*\s*)?\(\s*[\d\-]+\s*\)/.test(text);
         const hasPages = /:\s*\d+(?:\s*[-–—]\s*\d+)?/.test(text);
         if (!hasYear || !hasVolIssue || !hasPages) {
           const missing = [];
@@ -1370,8 +1585,9 @@
         }
       }
 
-      // 5. 专著 [M] 著录完整性（出版地:出版者,出版年）
-      if (/\[M(?:\/OL)?\]/.test(text)) {
+      // 5. 专著 [M] 著录完整性（出版地:出版者,出版年）——跳过古籍版本
+      const isAncientEdition = /(?:刻本|铅印本|石印本|刊本|影印本|抄本|木刻本|活字本)/.test(text);
+      if (/\[M(?:\/OL)?\]/.test(text) && !isAncientEdition) {
         const hasPub = /:\s*[^,.;:]+,\s*(?:18|19|20)\d{2}/.test(text);
         if (!hasPub) {
           addIssue({
@@ -1382,7 +1598,7 @@
             suggest: "出版地:出版者,出版年.",
             before: text.slice(0, 44),
             after: text.length > 44 ? "…" : "",
-            message: `GB/T 7714-2025：${locLabel} 专著出版项疑似不完整，请核查“出版地:出版者,出版年.”（古籍刻本/印本请按版刻信息著录）。`
+            message: `GB/T 7714-2025：${locLabel} 专著出版项疑似不完整，请核查“出版地:出版者,出版年.”。`
           });
         }
       }
@@ -1426,17 +1642,20 @@
         });
       }
 
-      // 8. 全角逗号/冒号/括号混用检查（排除中文书名号内与引号内）
-      if (/[，：；（）]/.test(text)) {
+      // 8. 明显著录分隔符错误检查（如作者间用顿号“、”或文献类型后用全角标点；忽略题名内固有冒号/书名号/括号）
+      const authorPart = text.split(/\./)[0] || "";
+      const hasAuthorDunhao = /[\u4e00-\u9fff]、[\u4e00-\u9fff]/.test(authorPart);
+      const hasBadAfterType = /\][，：；。]/.test(text);
+      if (hasAuthorDunhao || hasBadAfterType) {
         addIssue({
           category: "ref",
           action: "comment",
           paraIdx: targetPara,
-          found: `${locLabel} 含全角标点`,
-          suggest: "分隔符统一半角 , : ( ) .",
+          found: hasAuthorDunhao ? `${locLabel} 作者间误用顿号“、”` : `${locLabel} 文献类型后误用全角标点`,
+          suggest: hasAuthorDunhao ? "改为半角逗号 ," : "改为半角句点 .",
           before: text.slice(0, 44),
           after: text.length > 44 ? "…" : "",
-          message: `GB/T 7714-2025：${locLabel} 检测到全角标点，请核查著录分隔符是否应统一为半角（题名/刊名本身固有标点除外）。`
+          message: `GB/T 7714-2025：${locLabel} ${hasAuthorDunhao ? "多个责任者之间应使用半角逗号“,”分隔，而非顿号“、”。" : "文献类型标识后应使用半角句点“.”。"}`
         });
       }
     });
@@ -1533,21 +1752,7 @@
           });
         }
       }
-      // 英文关键词标签提示（模板写作【Keyword】，出版样刊为【Keywords】）
-      const enKwIdx = texts.findIndex((t) => /^【\s*Keywords\s*】/i.test(t.trim()));
-      if (enKwIdx !== -1) {
-        addIssue({
-          category: "meta",
-          action: "comment",
-          paraIdx: enKwIdx,
-          found: "【Keywords】",
-          suggest: "确认与模板【Keyword】一致",
-          before: texts[enKwIdx].slice(0, 32),
-          after: "",
-          message: "已识别到【Keywords】；官方投稿模板写作【Keyword】，已出版样刊写作【Keywords】，可按编辑部要求统一。"
-        });
-      }
-      // 结语标题提示
+      // 结语标题提示（含自动编号）
       const concIdx = texts.findIndex((t) =>
         /^\s*(?:[一二三四五六七八九十]+、\s*)?(结语|结论|结束语)\s*$/.test(t)
       );
@@ -1564,6 +1769,7 @@
         });
       }
       // 必备项检查（同步扫描脚注 footnotes.xml 与尾注 endnotes.xml！）
+      const lastTopIdx = extraText.lastBodyParaIdx !== undefined ? extraText.lastBodyParaIdx : Math.max(0, texts.length - 1);
       const checks = [
         [/ORCID/i, "ORCID", `模板硬性要求：须提供第一作者及通信作者的 ORCID 码（可至 www.orcid.org 注册）${hasFootnotes ? "" : "（未检测到脚注内容）"}。`],
         [/中图分类号/, "中图分类号", "未检测到“中图分类号”，请作者提供；DOI 与文章编号留空由编辑提供。"],
@@ -1576,7 +1782,7 @@
           addIssue({
             category: "meta",
             action: "comment",
-            paraIdx: Math.max(0, texts.length - 1),
+            paraIdx: lastTopIdx,
             found: `缺少 ${label}`,
             suggest: "请作者补全",
             before: "",
@@ -1585,12 +1791,12 @@
           });
         }
       }
-      // 若使用尾注且含空方括号 []，提示核查 GB/T 7714-2025
+      // 仅当尾注展开 <w:endnoteRef/> 后仍出现空方括号 [] 时才提示
       if (hasEndnotes && /\[\s*\]/.test(extraText.endnotes)) {
         addIssue({
           category: "meta",
           action: "comment",
-          paraIdx: Math.max(0, texts.length - 1),
+          paraIdx: lastTopIdx,
           found: "尾注含空方括号 []",
           suggest: "核查尾注编号与 GB/T 7714-2025",
           before: "",
@@ -1600,6 +1806,7 @@
       }
     } else {
       // 英文版体检（同步扫描脚注与尾注）
+      const lastTopIdx = extraText.lastBodyParaIdx !== undefined ? extraText.lastBodyParaIdx : Math.max(0, texts.length - 1);
       const checks = [
         [/\bAbstract\b/i, "Abstract", "未检测到 Abstract 标题。"],
         [/\bKeywords?\b/i, "Keywords", "未检测到 Keywords 标题（请选用利于检索与传播的关键词）。"],
@@ -1615,7 +1822,7 @@
           addIssue({
             category: "meta",
             action: "comment",
-            paraIdx: Math.max(0, texts.length - 1),
+            paraIdx: lastTopIdx,
             found: `缺少 ${label}`,
             suggest: "请作者补全",
             before: "",
@@ -1629,7 +1836,7 @@
         addIssue({
           category: "meta",
           action: "comment",
-          paraIdx: Math.max(0, texts.length - 1),
+          paraIdx: lastTopIdx,
           found: "尾注含中文文献但未见 Chinese.",
           suggest: "末尾加 Chinese.",
           before: "",
@@ -1669,6 +1876,15 @@
     for (let i = 0; i < allP.length; i++) paragraphs.push(allP[i]);
     const tableCount = body.getElementsByTagNameNS(W_NS, "tbl").length;
 
+    // 定位最后一个非表格顶层段落，作为尾注/缺项批注的锚点
+    let lastBodyParaIdx = Math.max(0, paragraphs.length - 1);
+    for (let i = paragraphs.length - 1; i >= 0; i--) {
+      if (!isInsideTableCell(paragraphs[i])) {
+        lastBodyParaIdx = i;
+        break;
+      }
+    }
+
     const issues = [];
     let nextId = 1;
     const addIssue = (item) => {
@@ -1689,7 +1905,8 @@
       if (options.meta && !isInsideTableCell(pEl)) {
         scanAndNormalizeLabels(text, pIdx, edition, addIssue);
       }
-      if (options.punct) scanParagraphPunct(text, pIdx, rules, addIssue);
+      // 英文版跳过中文全角标点检查，避免误把 (李兰) 等括号改成全角 （李兰）
+      if (options.punct && edition === "zh") scanParagraphPunct(text, pIdx, rules, addIssue);
       if (options.words) scanParagraphWords(text, pIdx, edition, rules, addIssue);
     });
 
@@ -1699,16 +1916,17 @@
         ? endnoteEntries
         : extractBodyRefEntries(paragraphs);
       if (edition === "zh") {
-        scanReferencesGBT2025(refEntries, Math.max(0, paragraphs.length - 1), addIssue);
+        scanReferencesGBT2025(refEntries, lastBodyParaIdx, addIssue);
       } else {
-        scanReferencesEnglish(refEntries, Math.max(0, paragraphs.length - 1), addIssue);
+        scanReferencesEnglish(refEntries, lastBodyParaIdx, addIssue);
       }
     }
 
     const stats = options.meta
       ? scanMetadata(paragraphs, tableCount, edition, rules, addIssue, {
           footnotes: footnotesText,
-          endnotes: endnotesText
+          endnotes: endnotesText,
+          lastBodyParaIdx
         })
       : {
           totalWords: rules.countChineseWords(paragraphs.map(getParagraphText).join("\n")),
@@ -1789,6 +2007,7 @@
 
   async function buildRevisedDocx(arrayBuffer, edition, issues, options) {
     const zip = await JSZip.loadAsync(arrayBuffer);
+    const numberingMap = await parseNumberingMap(zip);
     const xmlStr = await zip.file("word/document.xml").async("string");
     const xmlDoc = parseXml(xmlStr);
     const body = wFirst(xmlDoc.documentElement, "body");
@@ -1845,7 +2064,7 @@
         };
 
         if (edition === "zh") {
-          const role = classifyZhParagraph(text, zhCtx);
+          const role = classifyZhParagraph(text, zhCtx, pEl, numberingMap);
           if (role === "zh_abstract") zhCtx.seenZhAbstract = true;
           if (role === "en_abstract" || role === "en_keywords") zhCtx.seenEnAbstract = true;
           if (role === "h1") zhCtx.inBody = true;
@@ -1863,6 +2082,7 @@
             case "zh_abstract":
             case "zh_keywords":
             case "meta_line":
+              // 不覆盖 runOpts.bold，保留“摘要：”“关键词：”加粗而正文常规
               runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "SimSun", sizePt: 12 };
               setParaStyle(xmlDoc, pEl, { jc: "both", firstLineChars: 0, lineSpacing: spec.bodyLineSpacing });
               break;
@@ -1928,8 +2148,12 @@
               setParaStyle(xmlDoc, pEl, { jc: "center", firstLineChars: 0, lineSpacing: 300 });
               break;
             case "en_affil":
-            case "en_author_meta":
               runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "SimSun", sizePt: 11, bold: false };
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: 280 });
+              break;
+            case "en_author_meta":
+              // 保留 "First and Corresponding author:" 行内加粗
+              runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "SimSun", sizePt: 11 };
               setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: 280 });
               break;
             case "en_abstract":
@@ -1959,6 +2183,7 @@
               setParaStyle(xmlDoc, pEl, { jc: "both", firstLineChars: 0, lineSpacing: 280 });
               break;
             case "en_note_item":
+              // 保留 "Note 1." 行内加粗
               runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "SimSun", sizePt: 11.5 };
               setParaStyle(xmlDoc, pEl, { jc: "both", firstLineChars: 200, lineSpacing: 300 });
               break;
@@ -1971,10 +2196,10 @@
         // 同步更新段落标记 pPr/rPr 的字号与字体，避免 Word 光标显示旧字号
         const pPr = getOrCreateChild(xmlDoc, pEl, "pPr", true);
         const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
-        setRunStyle(xmlDoc, pRpr, runOpts);
+        setRunStyle(xmlDoc, pRpr, runOpts, false);
         sortChildrenByOrder(pPr, PPR_ORDER);
 
-        // 更新段落内所有 run（含 hyperlink 内的 run；跳过纯脚注/尾注/批注引用 run）
+        // 更新段落内所有 run（含 hyperlink 内的 run；跳过纯脚注/尾注/批注引用 run；保留 emoji/符号字体）
         const runs = pEl.getElementsByTagNameNS(W_NS, "r");
         for (let ri = 0; ri < runs.length; ri++) {
           const r = runs[ri];
@@ -1986,7 +2211,7 @@
             continue;
           }
           const rPr = getOrCreateChild(xmlDoc, r, "rPr", true);
-          setRunStyle(xmlDoc, rPr, runOpts);
+          setRunStyle(xmlDoc, rPr, runOpts, isSymbolOrEmojiRun(r));
         }
       });
 
@@ -2107,13 +2332,19 @@
             /^(?:\[|【)?\s*Abstract\s*(?:\]|】)?/i.test(getParagraphText(p).trim())
         );
         if (absLaterIdx !== -1) {
-          // 向上回溯最多 5 段，把紧挨着的英文标题/作者/单位一起搬走
+          // 向上回溯最多 5 段，把紧挨着的英文标题/作者/单位一起搬走（严禁把参考文献条目拖走！）
           let blockStart = absLaterIdx;
           for (let k = absLaterIdx - 1; k >= Math.max(zhMetaEndIdx + 1, absLaterIdx - 5); k--) {
             const kt = getParagraphText(kidsA[k]).trim();
             if (!kt) {
               continue;
             }
+            const looksLikeRef =
+              GBT_TYPE_RE.test(kt) ||
+              /^\[\d*\]/.test(kt) ||
+              /\b(?:18|19|20)\d{2}\b.*:\s*\d+/.test(kt) ||
+              /^参考文献/.test(kt);
+            if (looksLikeRef) break;
             const isEnglishLine =
               /[A-Za-z]/.test(kt) &&
               !/[\u4e00-\u9fff]{4,}/.test(kt) &&
@@ -2440,10 +2671,23 @@
       for (const [pIdx, list] of comByPara.entries()) {
         const pEl = paragraphs[pIdx];
         if (!pEl) continue;
-        const msg = list
-          .map((it, idx) => `${list.length > 1 ? `(${idx + 1}) ` : ""}${it.message}${it.found ? `［${it.found} → ${it.suggest}］` : ""}`)
-          .join("\n");
-        addCommentToParagraph(xmlDoc, pEl, commentId++, msg, commentStore);
+        // 将同段内的多条 ref 提示分组汇总，保持 Word 批注清爽易读
+        const refItems = list.filter((it) => it.category === "ref");
+        const otherItems = list.filter((it) => it.category !== "ref");
+        if (otherItems.length) {
+          const msg = otherItems
+            .map((it, idx) => `${otherItems.length > 1 ? `(${idx + 1}) ` : ""}${it.message}${it.found ? `［${it.found} → ${it.suggest}］` : ""}`)
+            .join("\n");
+          addCommentToParagraph(xmlDoc, pEl, commentId++, msg, commentStore);
+        }
+        if (refItems.length) {
+          const msg =
+            `参考文献核对汇总（共 ${refItems.length} 项）：\n` +
+            refItems
+              .map((it, idx) => `${idx + 1}. ${it.message}${it.found ? `［${it.found} → ${it.suggest}］` : ""}`)
+              .join("\n");
+          addCommentToParagraph(xmlDoc, pEl, commentId++, msg, commentStore);
+        }
       }
     }
 

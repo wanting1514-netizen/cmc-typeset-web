@@ -46,12 +46,7 @@
       message: "英文刊术语规范：中医意义上的“肺、肾”一律不加 s（the lung / the kidney）；西医解剖学意义才加 s（the lungs / the kidneys）。请按语境核对。"
     },
     {
-      pattern: /\(Note\s+\d+\)[.,;:]/g,
-      action: "comment",
-      message: "英文刊模板规定：(Note 1) 应置于标点符号之前（请确认句末标点位置是否合适）。"
-    },
-    {
-      pattern: /,\s*\(Note\s+\d+\)|\.\s*\(Note\s+\d+\)/g,
+      pattern: /[.,;:]\s*\(Note\s+\d+\)/g,
       action: "comment",
       message: "英文刊模板规定：(Note 1) 应放在标点符号之前（如 word (Note 1). 而非 word. (Note 1)）。"
     }
