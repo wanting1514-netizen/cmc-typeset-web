@@ -39,6 +39,139 @@
     { pattern: /蔵腑|藏腑/g, replace: null, action: "comment", message: "现代行文规范为“脏腑”（如系古籍原文请保留）" }
   ];
 
+  // 英文版药材药用部位拉丁名（用于检测与重排药典拉丁名语序，如 Pinelliae Rhizoma -> Rhizoma Pinelliae）
+  const EN_HERB_PART_RE_SRC =
+    "(?:Radix|Rhizoma|Herba|Folium|Flos|Fructus|Semen|Cortex|Pericarpium|Caulis|Lignum|Ramulus|Bulbus|Tuber|Spina|Stigma|Succus|Resina|Cornu|Concha|Periostracum|Carapax|Plastrum|Exocarpium|Calculus|Colla|Medulla|Massa|Squama|Thallus)";
+
+  // 药典拉丁名倒序重排：如 "Pinelliae Rhizoma" -> "Rhizoma Pinelliae"、
+  // "Glycyrrhizae Radix et Rhizoma" -> "Radix et Rhizoma Glycyrrhizae"
+  function reorderHerbLatin(latin) {
+    const raw = (latin || "").trim().replace(/\s+/g, " ");
+    if (!raw) return { changed: false, fixed: raw };
+    const twoPartRe = new RegExp(
+      `^([A-Z][a-z]+(?:\\s+[A-Z]?[a-z]+)?)\\s+(${EN_HERB_PART_RE_SRC}\\s+et\\s+${EN_HERB_PART_RE_SRC})$`
+    );
+    const m2 = raw.match(twoPartRe);
+    if (m2) {
+      return { changed: true, fixed: `${m2[2]} ${m2[1]}` };
+    }
+    const onePartRe = new RegExp(
+      `^([A-Z][a-z]+(?:\\s+[A-Z]?[a-z]+){0,2})\\s+(${EN_HERB_PART_RE_SRC})$`
+    );
+    const m1 = raw.match(onePartRe);
+    if (m1) {
+      return { changed: true, fixed: `${m1[2]} ${m1[1]}` };
+    }
+    return { changed: false, fixed: raw };
+  }
+
+  // 标准现代汉语拼音音节全表（小写、无声调，用于连写拼音逐字切分）
+  const EN_PINYIN_SYLLABLES = new Set((
+    "a ai an ang ao " +
+    "ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu " +
+    "ca cai can cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo " +
+    "da dai dan dang dao de dei den deng di dia dian diao die ding diu dong dou du duan dui dun duo " +
+    "e ei en eng er " +
+    "fa fan fang fei fen feng fo fou fu " +
+    "ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo " +
+    "ha hai han hang hao he hei hen heng hong hou hu hua huai huan huang hui hun huo " +
+    "ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun " +
+    "ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo " +
+    "la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu lo long lou lu luan lue lun luo lv " +
+    "ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu " +
+    "na nai nan nang nao ne nei nen neng ni nian niang niao nie nin ning niu nong nou nu nuan nue nun nuo nv " +
+    "o ou " +
+    "pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu " +
+    "qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun " +
+    "ran rang rao re ren reng ri rong rou ru rua ruan rui run ruo " +
+    "sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo " +
+    "ta tai tan tang tao te tei teng ti tian tiao tie ting tong tou tu tuan tui tun tuo " +
+    "wa wai wan wang wei wen weng wo wu " +
+    "xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun " +
+    "ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun " +
+    "za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo"
+  ).split(/\s+/));
+
+  function splitOnePinyinToken(lower, allowSplitSingle) {
+    if (!lower) return null;
+    if (!allowSplitSingle && EN_PINYIN_SYLLABLES.has(lower)) return [[lower]];
+    const memo = new Map();
+    function dfs(pos) {
+      if (pos === lower.length) return [[]];
+      if (memo.has(pos)) return memo.get(pos);
+      const res = [];
+      const maxLen = Math.min(6, lower.length - pos);
+      for (let len = maxLen; len >= 1; len--) {
+        const sub = lower.slice(pos, pos + len);
+        if (!EN_PINYIN_SYLLABLES.has(sub)) continue;
+        // 避免把单音节如 "ban" 无意义拆成 "ba" + "n"（n 不在表内），但也防止 "xian" 被过早贪婪拆完
+        const tails = dfs(pos + len);
+        for (const t of tails) {
+          res.push([sub].concat(t));
+          if (res.length >= 16) break;
+        }
+        if (res.length >= 16) break;
+      }
+      memo.set(pos, res);
+      return res;
+    }
+    const all = dfs(0);
+    return all.length ? all : null;
+  }
+
+  function titleCasePinyin(syl) {
+    if (!syl) return syl;
+    return syl.charAt(0).toUpperCase() + syl.slice(1).toLowerCase();
+  }
+
+  // 按汉字数 expectedCount 切分连写拼音（如 "Banxia", 2 -> "Ban Xia"；"Huangdi Neijing", 4 -> "Huang Di Nei Jing"）
+  function splitPinyinSyllables(term, expectedCount) {
+    const raw = (term || "").trim();
+    if (!raw || !expectedCount || expectedCount <= 0) return null;
+    const rawTokens = raw.split(/[\s\-]+/).filter(Boolean);
+    if (!rawTokens.every((tk) => /^[A-Za-z]+$/.test(tk))) return null;
+
+    // 已按字数分开：仅检查是否需首字母大写
+    if (rawTokens.length === expectedCount) {
+      const lowers = rawTokens.map((t) => t.toLowerCase());
+      if (!lowers.every((l) => EN_PINYIN_SYLLABLES.has(l))) return null;
+      return lowers.map(titleCasePinyin).join(" ");
+    }
+    // 词数多于汉字数则不处理（可能是英文短语而非拼音）
+    if (rawTokens.length > expectedCount) return null;
+
+    // 词数少于汉字数：对各 token 做带总数约束的回溯切分
+    const perTokenChoices = [];
+    for (const tk of rawTokens) {
+      const low = tk.toLowerCase();
+      const choices = splitOnePinyinToken(low, true);
+      if (!choices) return null;
+      // 仅保留合法候选；若 token 本身已是单音节，优先排在最前
+      choices.sort((a, b) => a.length - b.length);
+      perTokenChoices.push(choices);
+    }
+
+    let best = null;
+    function solve(idx, acc) {
+      if (best) return;
+      if (idx === perTokenChoices.length) {
+        if (acc.length === expectedCount) best = acc;
+        return;
+      }
+      const remMin = perTokenChoices.length - idx - 1;
+      for (const ch of perTokenChoices[idx]) {
+        if (acc.length + ch.length + remMin > expectedCount) continue;
+        // 已有 >=2 token 时尽量不拆开合法单音节 token 除非必需
+        if (acc.length + ch.length > expectedCount) continue;
+        solve(idx + 1, acc.concat(ch));
+        if (best) return;
+      }
+    }
+    solve(0, []);
+    if (!best) return null;
+    return best.map(titleCasePinyin).join(" ");
+  }
+
   // 英文版药材拉丁名常见前缀、穴位代码与方剂拼音后缀（用于五类术语三语境校验）
   const EN_LATIN_HERB_PREFIXES =
     "(?:Radix|Rhizoma|Herba|Folium|Flos|Fructus|Semen|Cortex|Pericarpium|Caulis|Lignum|Ramulus|Bulbus|Tuber|Spina|Stigma|Succus|Resina|Poria|Ganoderma|Cordyceps|Cornu|Concha|Secretio|Faeces|Periostracum|Carapax|Plastrum|Gemma|Calculus|Colla|Massa|Medulla|Nidus|Ootheca|Squama|Thallus|Triticum|Ustilago|Exocarpium|Endothelium|Bile|Galla|Stamen|Receptaculum|Myrrha|Olibanum|Borneolum|Camphora|Moschus|Cinnabaris|Gypsum|Alumen|Sulfur|Talcum|Realgar|Natrii|Succinum|Magnetitum)";
@@ -206,6 +339,10 @@
     CJK_GLOBAL_RE,
     LATIN_GLOBAL_RE,
     FW_ALNUM_RE,
+    EN_HERB_PART_RE_SRC,
+    reorderHerbLatin,
+    EN_PINYIN_SYLLABLES,
+    splitPinyinSyllables,
     EN_LATIN_HERB_PREFIXES,
     EN_ACUPOINT_CODE_RE,
     EN_FORMULA_SUFFIX_RE,

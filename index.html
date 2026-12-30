@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
-  <link rel="stylesheet" href="styles.css?v=20261230r11" />
+  <link rel="stylesheet" href="styles.css?v=20261230r12" />
 </head>
 <body>
   <header class="topbar">
@@ -152,11 +152,11 @@
           <div>
             <h4>英文版 <em>Chinese Medicine and Culture</em>（已出版 PDF 版式）</h4>
             <ul>
-              <li>页面与分栏：<code>21.59×28.57 cm</code>，首页标题/作者/灰底摘要（<code>#E6E7E8</code>、<code>9 pt</code>）通栏单栏，<code>Keywords:</code> 后连续分节切换<strong>双栏正文</strong>（栏距 <code>260 twips</code>）；单位与 <code>ORCID</code> 自动迁入首页脚注（<code>8 pt</code>）</li>
+              <li>页面与分栏：<code>21.59×28.57 cm</code>，首页标题/作者/灰底摘要（<code>#E6E7E8</code>、<code>9 pt</code>）通栏单栏，<code>Keywords:</code> 后连续分节切换<strong>双栏正文</strong>（栏距 <code>260 twips</code>）；单位与 <code>ORCID</code> 自动迁入<strong>首页专属页脚</strong>（<code>8 pt</code>、<code>&lt;w:titlePg/&gt;</code>），彻底消除 Section 1 脚注触发 Word 强制断页</li>
               <li>字号层级：标题 <code>Arial 20 pt</code> 左对齐、中文副题名 <code>黑体 20 pt</code>、作者 <code>10.5 pt</code>、正文 <code>10 pt</code>（标题后首段顶格，后续段首行缩进 <code>10 pt</code>）、一级 <code>12 pt</code> &amp; 二级 <code>10 pt</code> 暗红 <code>#952B2C</code>、三级 <code>10 pt</code></li>
               <li>图表与 <code>Notes</code>：图/表题 <code>Arial 8 pt</code>、表格 <code>9 pt</code> 三线表；<code>Notes</code> 标题 <code>12 pt #952B2C</code>、条目 <code>10 pt</code> 顶格</li>
               <li>文末与参考文献：自动拆分软换行合并的声明段；声明标题 <code>Arial 9.5 pt #952B2C Bold</code>、正文 <code>10 pt</code> 顶格；参考文献 <code>8 pt</code> <strong>悬挂缩进 <code>18 pt</code></strong>（中文文献自动补 <code>Chinese.</code>、<code>Year;Vol(Issue):Pages.</code>、<code>et al.</code>、<code>p.</code> 等原生修订）</li>
-              <li>内容规则自动校对：五类术语（人名/书名/药材/方剂/穴位）三语境（标题摘要 vs 正文首现 vs 重复出现自动删冗余中文/代码）、脏腑单复数（<code>the lung/kidney</code> vs <code>lungs/kidneys</code>）、英文全角标点与缺空格修订、<code>(Fig. N)/(Table. N)/(Note N)</code> 标点前移与顺序交叉核对、<code>ORCID</code> 16 位格式校验</li>
+              <li>内容规则自动校对：五类术语（人名/书名/药材/方剂/穴位）三语境（标题摘要 vs 正文首现 vs 重复出现自动删冗余中文/代码）、药材<strong>拼音逐字分写 + 去非法分号/逗号 + 药典拉丁名语序重排</strong>（如 <code>Banxia (半夏; Pinelliae Rhizoma)</code> → <code>Ban Xia (半夏 Rhizoma Pinelliae)</code>）、脏腑单复数、英文全角标点与缺空格修订、<code>(Fig. N)/(Table. N)/(Note N)</code> 标点前移与顺序交叉核对、<code>ORCID</code> 16 位格式校验</li>
             </ul>
           </div>
         </div>
@@ -165,14 +165,14 @@
   </main>
 
   <footer class="footer">
-    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传 · v2026.12.30-r11</p>
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传 · v2026.12.30-r12</p>
   </footer>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="rules.js?v=20261230r11"></script>
-  <script src="docx_engine.js?v=20261230r11"></script>
-  <script src="app.js?v=20261230r11"></script>
+  <script src="rules.js?v=20261230r12"></script>
+  <script src="docx_engine.js?v=20261230r12"></script>
+  <script src="app.js?v=20261230r12"></script>
 </body>
 </html>
