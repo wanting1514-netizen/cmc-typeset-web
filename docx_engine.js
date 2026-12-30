@@ -1,0 +1,978 @@
+/* 纯浏览器端 OOXML (.docx) 解析、审计、排版与原生修订模式/批注写入引擎 */
+(function (root) {
+  "use strict";
+
+  const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const XML_NS = "http://www.w3.org/XML/1998/namespace";
+  const CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types";
+  const REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships";
+  const COMMENTS_REL_TYPE =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+  const COMMENTS_CONTENT_TYPE =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
+
+  function wEl(xmlDoc, localName) {
+    return xmlDoc.createElementNS(W_NS, `w:${localName}`);
+  }
+
+  function wChildren(parent, localName) {
+    const out = [];
+    for (let i = 0; i < parent.childNodes.length; i++) {
+      const n = parent.childNodes[i];
+      if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === localName) {
+        out.push(n);
+      }
+    }
+    return out;
+  }
+
+  function wFirst(parent, localName) {
+    for (let i = 0; i < parent.childNodes.length; i++) {
+      const n = parent.childNodes[i];
+      if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === localName) {
+        return n;
+      }
+    }
+    return null;
+  }
+
+  function getParagraphText(pEl) {
+    const parts = [];
+    const nodes = pEl.getElementsByTagNameNS(W_NS, "t");
+    for (let i = 0; i < nodes.length; i++) {
+      // Skip deleted text if document already has Track Changes
+      let cur = nodes[i].parentNode;
+      let inDel = false;
+      while (cur && cur !== pEl) {
+        if (cur.namespaceURI === W_NS && cur.localName === "del") {
+          inDel = true;
+          break;
+        }
+        cur = cur.parentNode;
+      }
+      if (!inDel) parts.push(nodes[i].textContent || "");
+    }
+    return parts.join("");
+  }
+
+  function hasComplexInline(pEl) {
+    const tags = [
+      "drawing",
+      "pict",
+      "object",
+      "fldChar",
+      "hyperlink",
+      "footnoteReference",
+      "endnoteReference",
+      "ins",
+      "del"
+    ];
+    for (const tag of tags) {
+      if (pEl.getElementsByTagNameNS(W_NS, tag).length > 0) return true;
+    }
+    return false;
+  }
+
+  function snippetAround(text, start, end) {
+    const s = Math.max(0, start - 10);
+    const e = Math.min(text.length, end + 10);
+    return {
+      before: text.slice(s, start),
+      after: text.slice(end, e)
+    };
+  }
+
+  function parseXml(str) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(str, "application/xml");
+    const err = doc.getElementsByTagName("parsererror")[0];
+    if (err) {
+      throw new Error("XML 解析失败：" + (err.textContent || "").slice(0, 120));
+    }
+    return doc;
+  }
+
+  function serializeXml(doc) {
+    const raw = new XMLSerializer().serializeToString(doc);
+    return raw.startsWith("<?xml")
+      ? raw
+      : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${raw}`;
+  }
+
+  function getOrCreateChild(xmlDoc, parent, localName, prepend) {
+    let el = wFirst(parent, localName);
+    if (!el) {
+      el = wEl(xmlDoc, localName);
+      if (prepend && parent.firstChild) {
+        parent.insertBefore(el, parent.firstChild);
+      } else {
+        parent.appendChild(el);
+      }
+    }
+    return el;
+  }
+
+  function setRunStyle(xmlDoc, rPr, opts) {
+    if (opts.asciiFont || opts.eastAsiaFont) {
+      const rFonts = getOrCreateChild(xmlDoc, rPr, "rFonts", true);
+      if (opts.asciiFont) {
+        rFonts.setAttributeNS(W_NS, "w:ascii", opts.asciiFont);
+        rFonts.setAttributeNS(W_NS, "w:hAnsi", opts.asciiFont);
+        rFonts.setAttributeNS(W_NS, "w:cs", opts.asciiFont);
+      }
+      if (opts.eastAsiaFont) {
+        rFonts.setAttributeNS(W_NS, "w:eastAsia", opts.eastAsiaFont);
+      }
+    }
+    if (typeof opts.sizePt === "number") {
+      const halfPt = String(Math.round(opts.sizePt * 2));
+      for (const tag of ["sz", "szCs"]) {
+        const el = getOrCreateChild(xmlDoc, rPr, tag, false);
+        el.setAttributeNS(W_NS, "w:val", halfPt);
+      }
+    }
+    if (typeof opts.bold === "boolean") {
+      for (const tag of ["b", "bCs"]) {
+        const existing = wFirst(rPr, tag);
+        if (opts.bold) {
+          if (!existing) rPr.appendChild(wEl(xmlDoc, tag));
+          else existing.removeAttributeNS(W_NS, "val");
+        } else if (existing) {
+          rPr.removeChild(existing);
+        }
+      }
+    }
+  }
+
+  function setParaStyle(xmlDoc, pEl, opts) {
+    const pPr = getOrCreateChild(xmlDoc, pEl, "pPr", true);
+    if (opts.lineSpacing) {
+      const spacing = getOrCreateChild(xmlDoc, pPr, "spacing", false);
+      spacing.setAttributeNS(W_NS, "w:line", String(opts.lineSpacing));
+      spacing.setAttributeNS(W_NS, "w:lineRule", "auto");
+    }
+    if (opts.jc) {
+      const jc = getOrCreateChild(xmlDoc, pPr, "jc", false);
+      jc.setAttributeNS(W_NS, "w:val", opts.jc);
+    }
+    if (opts.firstLineChars !== undefined) {
+      const ind = getOrCreateChild(xmlDoc, pPr, "ind", false);
+      if (opts.firstLineChars === 0) {
+        ind.removeAttributeNS(W_NS, "firstLineChars");
+        ind.setAttributeNS(W_NS, "w:firstLine", "0");
+      } else {
+        ind.setAttributeNS(W_NS, "w:firstLineChars", String(opts.firstLineChars));
+      }
+    }
+  }
+
+  function applyThreeLineTable(xmlDoc, tblEl, topPt, midPt, bottomPt) {
+    const sz = (pt) => String(Math.round(pt * 8));
+    const tblPr = getOrCreateChild(xmlDoc, tblEl, "tblPr", true);
+    const oldBorders = wFirst(tblPr, "tblBorders");
+    if (oldBorders) tblPr.removeChild(oldBorders);
+    const borders = wEl(xmlDoc, "tblBorders");
+    const defs = [
+      ["top", topPt],
+      ["left", null],
+      ["bottom", bottomPt],
+      ["right", null],
+      ["insideH", null],
+      ["insideV", null]
+    ];
+    for (const [side, pt] of defs) {
+      const el = wEl(xmlDoc, side);
+      if (pt === null) {
+        el.setAttributeNS(W_NS, "w:val", "none");
+      } else {
+        el.setAttributeNS(W_NS, "w:val", "single");
+        el.setAttributeNS(W_NS, "w:sz", sz(pt));
+        el.setAttributeNS(W_NS, "w:space", "0");
+        el.setAttributeNS(W_NS, "w:color", "000000");
+      }
+      borders.appendChild(el);
+    }
+    tblPr.appendChild(borders);
+
+    const rows = wChildren(tblEl, "tr");
+    rows.forEach((tr, rIdx) => {
+      const cells = wChildren(tr, "tc");
+      cells.forEach((tc) => {
+        const tcPr = getOrCreateChild(xmlDoc, tc, "tcPr", true);
+        const old = wFirst(tcPr, "tcBorders");
+        if (old) tcPr.removeChild(old);
+        const cb = wEl(xmlDoc, "tcBorders");
+        for (const side of ["top", "left", "bottom", "right"]) {
+          const el = wEl(xmlDoc, side);
+          if (rIdx === 0 && side === "bottom") {
+            el.setAttributeNS(W_NS, "w:val", "single");
+            el.setAttributeNS(W_NS, "w:sz", sz(midPt));
+            el.setAttributeNS(W_NS, "w:space", "0");
+            el.setAttributeNS(W_NS, "w:color", "000000");
+          } else {
+            el.setAttributeNS(W_NS, "w:val", "none");
+          }
+          cb.appendChild(el);
+        }
+        tcPr.appendChild(cb);
+      });
+    });
+  }
+
+  function scanParagraphPunct(text, pIdx, rules, addIssue) {
+    if (rules.shouldSkipPunctPara(text)) return;
+    const mask = rules.buildProtectedMask(text);
+
+    // 1. 省略号 & 破折号（先检查并加入 mask，避免句点重复计数）
+    const ellipsisRe = /\.{3,}|。{3,}/g;
+    let m;
+    while ((m = ellipsisRe.exec(text)) !== null) {
+      if (!mask[m.index]) {
+        const ctx = snippetAround(text, m.index, m.index + m[0].length);
+        addIssue({
+          category: "punct",
+          action: "revise",
+          paraIdx: pIdx,
+          start: m.index,
+          end: m.index + m[0].length,
+          found: m[0],
+          suggest: "……",
+          before: ctx.before,
+          after: ctx.after,
+          message: "GB/T 15834：中文省略号应为占两格的“……”"
+        });
+        for (let i = m.index; i < m.index + m[0].length; i++) mask[i] = true;
+      }
+    }
+    const dashRe = /--+/g;
+    while ((m = dashRe.exec(text)) !== null) {
+      if (!mask[m.index] && rules.neighborHasCJK(text, m.index, 3)) {
+        const ctx = snippetAround(text, m.index, m.index + m[0].length);
+        addIssue({
+          category: "punct",
+          action: "revise",
+          paraIdx: pIdx,
+          start: m.index,
+          end: m.index + m[0].length,
+          found: m[0],
+          suggest: "——",
+          before: ctx.before,
+          after: ctx.after,
+          message: "GB/T 15834：中文破折号应为占两格的“——”"
+        });
+        for (let i = m.index; i < m.index + m[0].length; i++) mask[i] = true;
+      }
+    }
+
+    // 2. 中文语境半角标点与括号、直引号
+    const hwMap = { ",": "，", ".": "。", ";": "；", ":": "：", "?": "？", "!": "！" };
+    for (let i = 0; i < text.length; i++) {
+      if (mask[i]) continue;
+      const ch = text[i];
+      if (hwMap[ch] && rules.neighborHasCJK(text, i, 2)) {
+        const ctx = snippetAround(text, i, i + 1);
+        addIssue({
+          category: "punct",
+          action: "revise",
+          paraIdx: pIdx,
+          start: i,
+          end: i + 1,
+          found: ch,
+          suggest: hwMap[ch],
+          before: ctx.before,
+          after: ctx.after,
+          message: `中文语境误用半角标点 “${ch}”，应改为全角 “${hwMap[ch]}”`
+        });
+      } else if ((ch === "(" || ch === ")") && rules.neighborHasCJK(text, i, 3)) {
+        const rep = ch === "(" ? "（" : "）";
+        const ctx = snippetAround(text, i, i + 1);
+        addIssue({
+          category: "punct",
+          action: "revise",
+          paraIdx: pIdx,
+          start: i,
+          end: i + 1,
+          found: ch,
+          suggest: rep,
+          before: ctx.before,
+          after: ctx.after,
+          message: `中文语境误用半角括号 “${ch}”，应改为全角 “${rep}”`
+        });
+      } else if ((ch === '"' || ch === "'") && rules.neighborHasCJK(text, i, 3)) {
+        const ctx = snippetAround(text, i, i + 1);
+        addIssue({
+          category: "punct",
+          action: "comment",
+          paraIdx: pIdx,
+          start: i,
+          end: i + 1,
+          found: ch,
+          suggest: "“” / ‘’",
+          before: ctx.before,
+          after: ctx.after,
+          message: "中文正文建议使用弯引号（“” / ‘’），请检查左右配对闭合"
+        });
+      }
+    }
+
+    // 3. 连续重复标点
+    const dupRe = /([，。；：？！、])\1+/g;
+    while ((m = dupRe.exec(text)) !== null) {
+      const ctx = snippetAround(text, m.index, m.index + m[0].length);
+      addIssue({
+        category: "punct",
+        action: "revise",
+        paraIdx: pIdx,
+        start: m.index,
+        end: m.index + m[0].length,
+        found: m[0],
+        suggest: m[1],
+        before: ctx.before,
+        after: ctx.after,
+        message: `检测到重复标点 “${m[0]}”，建议保留单个 “${m[1]}”`
+      });
+    }
+
+    // 4. 全角数字/字母
+    rules.FW_ALNUM_RE.lastIndex = 0;
+    while ((m = rules.FW_ALNUM_RE.exec(text)) !== null) {
+      const hw = String.fromCharCode(m[0].charCodeAt(0) - 0xfee0);
+      const ctx = snippetAround(text, m.index, m.index + 1);
+      addIssue({
+        category: "punct",
+        action: "revise",
+        paraIdx: pIdx,
+        start: m.index,
+        end: m.index + 1,
+        found: m[0],
+        suggest: hw,
+        before: ctx.before,
+        after: ctx.after,
+        message: `检测到全角字符 “${m[0]}”，建议改为半角 “${hw}”`
+      });
+    }
+
+    // 5. 配对检查
+    const pairs = [
+      ["“", "”", "双引号"],
+      ["‘", "’", "单引号"],
+      ["（", "）", "全角括号"],
+      ["《", "》", "书名号"]
+    ];
+    for (const [openCh, closeCh, label] of pairs) {
+      const oc = text.split(openCh).length - 1;
+      const cc = text.split(closeCh).length - 1;
+      if (oc !== cc) {
+        addIssue({
+          category: "punct",
+          action: "comment",
+          paraIdx: pIdx,
+          start: null,
+          end: null,
+          found: `${openCh}×${oc} / ${closeCh}×${cc}`,
+          suggest: "检查配对闭合",
+          before: text.slice(0, 32),
+          after: text.length > 32 ? "…" : "",
+          message: `本段${label}数量不匹配（${openCh}${oc}个，${closeCh}${cc}个），请核对闭合位置`
+        });
+      }
+    }
+  }
+
+  function scanParagraphWords(text, pIdx, edition, rules, addIssue) {
+    if (!text.trim()) return;
+    if (edition === "zh") {
+      for (const rule of rules.ZH_CONFUSABLE_RULES) {
+        rule.pattern.lastIndex = 0;
+        let m;
+        while ((m = rule.pattern.exec(text)) !== null) {
+          const replacement =
+            rule.replace !== null
+              ? m[0].replace(new RegExp(rule.pattern.source), rule.replace)
+              : null;
+          const ctx = snippetAround(text, m.index, m.index + m[0].length);
+          addIssue({
+            category: "term",
+            action: rule.action === "revise" && replacement !== null ? "revise" : "comment",
+            paraIdx: pIdx,
+            start: replacement !== null ? m.index : null,
+            end: replacement !== null ? m.index + m[0].length : null,
+            found: m[0],
+            suggest: replacement || "请人工核对",
+            before: ctx.before,
+            after: ctx.after,
+            message: rule.message
+          });
+          if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
+        }
+      }
+    } else {
+      for (const rule of rules.EN_TERM_RULES) {
+        rule.pattern.lastIndex = 0;
+        let m;
+        while ((m = rule.pattern.exec(text)) !== null) {
+          const ctx = snippetAround(text, m.index, m.index + m[0].length);
+          addIssue({
+            category: "term",
+            action: "comment",
+            paraIdx: pIdx,
+            start: null,
+            end: null,
+            found: m[0],
+            suggest: "请按语境核对",
+            before: ctx.before,
+            after: ctx.after,
+            message: rule.message
+          });
+          if (m.index === rule.pattern.lastIndex) rule.pattern.lastIndex++;
+        }
+      }
+    }
+  }
+
+  function scanMetadata(paragraphs, tableCount, edition, rules, addIssue) {
+    const texts = paragraphs.map((p) => getParagraphText(p));
+    const fullText = texts.join("\n");
+    const totalWords = rules.countChineseWords(fullText);
+
+    if (edition === "zh") {
+      if (totalWords < 8000 || totalWords > 12000) {
+        addIssue({
+          category: "meta",
+          action: "comment",
+          paraIdx: 0,
+          found: `${totalWords} 字`,
+          suggest: "8000–12000 字",
+          before: "",
+          after: "",
+          message: `模板要求正文字数在 8000–12000 字之间，当前全文约 ${totalWords} 字（含题名/摘要/参考文献），请核对。`
+        });
+      }
+      // 摘要检查
+      const absIdx = texts.findIndex((t) => /^\s*摘\s*要\s*[：:]/.test(t));
+      if (absIdx === -1) {
+        addIssue({
+          category: "meta",
+          action: "comment",
+          paraIdx: 0,
+          found: "未检测到“摘要：”",
+          suggest: "补充中文摘要（150–300字）",
+          before: "",
+          after: "",
+          message: "未检测到中文摘要行（格式：摘要：……，宋体小四，1.5倍行距，150–300字）。"
+        });
+      } else {
+        const body = texts[absIdx].replace(/^\s*摘\s*要\s*[：:]/, "").trim();
+        const len = rules.countChineseWords(body);
+        if (len < 150 || len > 300) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: absIdx,
+            found: `约 ${len} 字`,
+            suggest: "150–300 字",
+            before: body.slice(0, 24),
+            after: body.length > 24 ? "…" : "",
+            message: `中文摘要字数建议 150–300 字，当前约 ${len} 字。`
+          });
+        }
+      }
+      // 关键词检查
+      const kwIdx = texts.findIndex((t) => /^\s*关\s*键\s*词\s*[：:]/.test(t));
+      if (kwIdx === -1) {
+        addIssue({
+          category: "meta",
+          action: "comment",
+          paraIdx: 0,
+          found: "未检测到“关键词：”",
+          suggest: "补充 3–6 个关键词",
+          before: "",
+          after: "",
+          message: "未检测到中文关键词（3–6 个，全角分号分隔，宋体小四）。"
+        });
+      } else {
+        const kws = texts[kwIdx]
+          .replace(/^\s*关\s*键\s*词\s*[：:]/, "")
+          .split(/[；;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (kws.length < 3 || kws.length > 6) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: kwIdx,
+            found: `${kws.length} 个`,
+            suggest: "3–6 个",
+            before: texts[kwIdx].slice(0, 32),
+            after: "",
+            message: `模板要求中文关键词 3–6 个，当前识别到 ${kws.length} 个。`
+          });
+        }
+      }
+      // 结语标题提示
+      const concIdx = texts.findIndex((t) =>
+        /^\s*(?:[一二三四五六七八九十]+、\s*)?(结语|结论|结束语)\s*$/.test(t)
+      );
+      if (concIdx !== -1) {
+        addIssue({
+          category: "meta",
+          action: "comment",
+          paraIdx: concIdx,
+          found: texts[concIdx].trim(),
+          suggest: "删除标题，上空一行",
+          before: "",
+          after: "",
+          message: "《中医药文化》中文投稿模板规定：结语“不用拟标题，上空一行”，请确认是否移除该标题。"
+        });
+      }
+      // 必备项检查
+      const checks = [
+        [/ORCID/i, "ORCID", "模板硬性要求：须提供第一作者及通信作者的 ORCID 码（可至 www.orcid.org 注册）。"],
+        [/中图分类号/, "中图分类号", "未检测到“中图分类号”，请作者提供；DOI 与文章编号留空由编辑提供。"],
+        [/作者贡献/, "作者贡献度声明", "文末缺少“作者贡献度声明”，请按模板逐位列明作者分工。"],
+        [/生成式人工智能|GenAI/i, "生成式人工智能使用说明", "文末缺少“生成式人工智能使用说明”（未使用/已使用二选一标准模板）。"],
+        [/参考文献/, "参考文献", "未检测到“参考文献”标题；注意本刊要求全文参考文献为尾注并遵循 GB/T 7714-2025。"]
+      ];
+      for (const [re, label, msg] of checks) {
+        if (!re.test(fullText)) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: Math.max(0, texts.length - 1),
+            found: `缺少 ${label}`,
+            suggest: "请作者补全",
+            before: "",
+            after: "",
+            message: msg
+          });
+        }
+      }
+    } else {
+      // 英文版体检
+      const checks = [
+        [/\bAbstract\b/i, "Abstract", "未检测到 Abstract 标题。"],
+        [/\bKeywords?\b/i, "Keywords", "未检测到 Keywords 标题（请选用利于检索与传播的关键词）。"],
+        [/ORCID/i, "ORCID", "模板要求首页脚注包含第一作者与通信作者的 ORCID。"],
+        [/Funding/i, "Funding", "文末建议包含 Funding 声明（如：This study was financed by the grants from ...）。"],
+        [/Ethical approval/i, "Ethical approval", "文末必须包含 Ethical approval（如无人体/动物研究，使用模板固定声明句式）。"],
+        [/Author Contributions/i, "Author Contributions", "文末必须包含 Author Contributions。"],
+        [/Conflicts? of interest/i, "Conflicts of interest", "文末必须包含 Conflicts of interest 声明。"],
+        [/\bReferences?\b/i, "Reference", "未检测到 Reference 章节；非英文/中文文献须附英译标题 + 括号中文原题 + 末尾 Chinese.。"]
+      ];
+      for (const [re, label, msg] of checks) {
+        if (!re.test(fullText)) {
+          addIssue({
+            category: "meta",
+            action: "comment",
+            paraIdx: Math.max(0, texts.length - 1),
+            found: `缺少 ${label}`,
+            suggest: "请作者补全",
+            before: "",
+            after: "",
+            message: msg
+          });
+        }
+      }
+    }
+
+    return { totalWords, tableCount, paragraphCount: paragraphs.length };
+  }
+
+  async function analyzeDocx(arrayBuffer, edition, options) {
+    const zip = await JSZip.loadAsync(arrayBuffer);
+    const docEntry = zip.file("word/document.xml");
+    if (!docEntry) {
+      throw new Error("未找到 word/document.xml，请确认这是有效的 .docx 文件。");
+    }
+    const xmlStr = await docEntry.async("string");
+    const xmlDoc = parseXml(xmlStr);
+    const body = wFirst(xmlDoc.documentElement, "body");
+    if (!body) throw new Error("word/document.xml 缺少 w:body 节点。");
+
+    const paragraphs = [];
+    const allP = body.getElementsByTagNameNS(W_NS, "p");
+    for (let i = 0; i < allP.length; i++) paragraphs.push(allP[i]);
+    const tableCount = body.getElementsByTagNameNS(W_NS, "tbl").length;
+
+    const issues = [];
+    let nextId = 1;
+    const addIssue = (item) => {
+      issues.push(
+        Object.assign(
+          {
+            id: nextId++,
+            enabled: true
+          },
+          item
+        )
+      );
+    };
+
+    const rules = root.CMC_RULES;
+    paragraphs.forEach((pEl, pIdx) => {
+      const text = getParagraphText(pEl);
+      if (options.punct) scanParagraphPunct(text, pIdx, rules, addIssue);
+      if (options.words) scanParagraphWords(text, pIdx, edition, rules, addIssue);
+    });
+
+    const stats = options.meta
+      ? scanMetadata(paragraphs, tableCount, edition, rules, addIssue)
+      : {
+          totalWords: rules.countChineseWords(paragraphs.map(getParagraphText).join("\n")),
+          tableCount,
+          paragraphCount: paragraphs.length
+        };
+
+    return { zip, stats, issues };
+  }
+
+  function appendRunText(xmlDoc, parent, text, rPrTemplate) {
+    if (!text) return;
+    const r = wEl(xmlDoc, "r");
+    if (rPrTemplate) r.appendChild(rPrTemplate.cloneNode(true));
+    const t = wEl(xmlDoc, "t");
+    t.setAttributeNS(XML_NS, "xml:space", "preserve");
+    t.textContent = text;
+    r.appendChild(t);
+    parent.appendChild(r);
+  }
+
+  function appendDel(xmlDoc, parent, text, id, author, date, rPrTemplate) {
+    const d = wEl(xmlDoc, "del");
+    d.setAttributeNS(W_NS, "w:id", String(id));
+    d.setAttributeNS(W_NS, "w:author", author);
+    d.setAttributeNS(W_NS, "w:date", date);
+    const r = wEl(xmlDoc, "r");
+    if (rPrTemplate) r.appendChild(rPrTemplate.cloneNode(true));
+    const dt = wEl(xmlDoc, "delText");
+    dt.setAttributeNS(XML_NS, "xml:space", "preserve");
+    dt.textContent = text;
+    r.appendChild(dt);
+    d.appendChild(r);
+    parent.appendChild(d);
+  }
+
+  function appendIns(xmlDoc, parent, text, id, author, date, rPrTemplate) {
+    const ins = wEl(xmlDoc, "ins");
+    ins.setAttributeNS(W_NS, "w:id", String(id));
+    ins.setAttributeNS(W_NS, "w:author", author);
+    ins.setAttributeNS(W_NS, "w:date", date);
+    const r = wEl(xmlDoc, "r");
+    if (rPrTemplate) r.appendChild(rPrTemplate.cloneNode(true));
+    const t = wEl(xmlDoc, "t");
+    t.setAttributeNS(XML_NS, "xml:space", "preserve");
+    t.textContent = text;
+    r.appendChild(t);
+    ins.appendChild(r);
+    parent.appendChild(ins);
+  }
+
+  function addCommentToParagraph(xmlDoc, pEl, cid, text, commentStore) {
+    commentStore.push({ id: cid, text });
+    const start = wEl(xmlDoc, "commentRangeStart");
+    start.setAttributeNS(W_NS, "w:id", String(cid));
+    const end = wEl(xmlDoc, "commentRangeEnd");
+    end.setAttributeNS(W_NS, "w:id", String(cid));
+    const refRun = wEl(xmlDoc, "r");
+    const ref = wEl(xmlDoc, "commentReference");
+    ref.setAttributeNS(W_NS, "w:id", String(cid));
+    refRun.appendChild(ref);
+
+    const pPr = wFirst(pEl, "pPr");
+    if (pPr && pPr.nextSibling) {
+      pEl.insertBefore(start, pPr.nextSibling);
+    } else if (pPr) {
+      pEl.appendChild(start);
+    } else if (pEl.firstChild) {
+      pEl.insertBefore(start, pEl.firstChild);
+    } else {
+      pEl.appendChild(start);
+    }
+    pEl.appendChild(end);
+    pEl.appendChild(refRun);
+  }
+
+  async function buildRevisedDocx(arrayBuffer, edition, issues, options) {
+    const zip = await JSZip.loadAsync(arrayBuffer);
+    const xmlStr = await zip.file("word/document.xml").async("string");
+    const xmlDoc = parseXml(xmlStr);
+    const body = wFirst(xmlDoc.documentElement, "body");
+    const paragraphs = [];
+    const allP = body.getElementsByTagNameNS(W_NS, "p");
+    for (let i = 0; i < allP.length; i++) paragraphs.push(allP[i]);
+
+    const rules = root.CMC_RULES;
+    const spec = rules.SPECS[edition];
+    const author = edition === "zh" ? "中医药文化排版校对" : "CMC Typesetter";
+    const dateIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    let revId = 100;
+    let commentId = 1;
+    const commentStore = [];
+
+    // 1. 套用版式（字体/字号/行距/三线表）
+    if (options.format) {
+      let seenTitle = false;
+      paragraphs.forEach((pEl) => {
+        const text = getParagraphText(pEl).trim();
+        if (!text) return;
+        const hLevel = rules.detectHeadingLevel(text, edition);
+        let runOpts = {
+          asciiFont: spec.asciiFont,
+          eastAsiaFont: spec.bodyEastAsia,
+          sizePt: spec.bodySizePt
+        };
+        if (edition === "zh") {
+          if (!seenTitle && text.length <= 60) {
+            seenTitle = true;
+            runOpts = {
+              asciiFont: spec.asciiFont,
+              eastAsiaFont: "SimSun",
+              sizePt: spec.zhTitleSizePt,
+              bold: true
+            };
+            setParaStyle(xmlDoc, pEl, { jc: "center", firstLineChars: 0, lineSpacing: 360 });
+          } else if (hLevel === "h1") {
+            runOpts = {
+              asciiFont: spec.asciiFont,
+              eastAsiaFont: spec.h1EastAsia,
+              sizePt: spec.h1SizePt,
+              bold: true
+            };
+            setParaStyle(xmlDoc, pEl, { firstLineChars: 0, lineSpacing: 360 });
+          } else if (hLevel === "h2") {
+            runOpts = {
+              asciiFont: spec.asciiFont,
+              eastAsiaFont: spec.h2EastAsia,
+              sizePt: spec.h2SizePt
+            };
+            setParaStyle(xmlDoc, pEl, { firstLineChars: 200, lineSpacing: 360 });
+          } else if (/^表\s*\d+/.test(text)) {
+            runOpts = {
+              asciiFont: spec.asciiFont,
+              eastAsiaFont: "SimHei",
+              sizePt: spec.captionSizePt
+            };
+            setParaStyle(xmlDoc, pEl, { jc: "center", firstLineChars: 0 });
+          } else if (/^图\s*\d+/.test(text)) {
+            runOpts = {
+              asciiFont: spec.asciiFont,
+              eastAsiaFont: "KaiTi",
+              sizePt: spec.captionSizePt
+            };
+            setParaStyle(xmlDoc, pEl, { jc: "center", firstLineChars: 0 });
+          } else {
+            setParaStyle(xmlDoc, pEl, { lineSpacing: spec.bodyLineSpacing });
+          }
+        } else {
+          if (!seenTitle && text.split(/\s+/).length <= 35) {
+            seenTitle = true;
+            runOpts = {
+              asciiFont: spec.asciiFont,
+              eastAsiaFont: "SimSun",
+              sizePt: spec.titleSizePt,
+              bold: true
+            };
+            setParaStyle(xmlDoc, pEl, { jc: "center" });
+          } else if (hLevel === "h1") {
+            runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "SimSun", sizePt: spec.h1SizePt, bold: true };
+          } else if (hLevel === "h2") {
+            runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "SimSun", sizePt: spec.h2SizePt, bold: true };
+          } else if (hLevel === "h3") {
+            runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "SimSun", sizePt: spec.h3SizePt, bold: true };
+          }
+        }
+        const runs = wChildren(pEl, "r");
+        for (const r of runs) {
+          const rPr = getOrCreateChild(xmlDoc, r, "rPr", true);
+          setRunStyle(xmlDoc, rPr, runOpts);
+        }
+      });
+
+      const tables = body.getElementsByTagNameNS(W_NS, "tbl");
+      for (let i = 0; i < tables.length; i++) {
+        applyThreeLineTable(
+          xmlDoc,
+          tables[i],
+          spec.tableTopPt,
+          spec.tableMidPt,
+          spec.tableBottomPt
+        );
+      }
+    }
+
+    // 2. 分组应用选中的修订与批注
+    const active = issues.filter((it) => it.enabled);
+    const revByPara = new Map();
+    const comByPara = new Map();
+
+    for (const it of active) {
+      if (it.action === "revise" && it.start !== null && it.end !== null) {
+        if (!revByPara.has(it.paraIdx)) revByPara.set(it.paraIdx, []);
+        revByPara.get(it.paraIdx).push(it);
+      } else if (options.comments) {
+        if (!comByPara.has(it.paraIdx)) comByPara.set(it.paraIdx, []);
+        comByPara.get(it.paraIdx).push(it);
+      }
+    }
+
+    for (const [pIdx, list] of revByPara.entries()) {
+      const pEl = paragraphs[pIdx];
+      if (!pEl) continue;
+      if (hasComplexInline(pEl)) {
+        // 包含图片/域/脚注/已有修订时，不重建节点，改为安全批注
+        if (options.comments) {
+          if (!comByPara.has(pIdx)) comByPara.set(pIdx, []);
+          for (const it of list) comByPara.get(pIdx).push(it);
+        }
+        continue;
+      }
+
+      const fullText = getParagraphText(pEl);
+      const firstRun = wFirst(pEl, "r");
+      const rPrTemplate = firstRun ? wFirst(firstRun, "rPr") : null;
+
+      // 去重并按位置升序排列，跳过重叠区间
+      const sorted = list
+        .slice()
+        .sort((a, b) => a.start - b.start || b.end - a.end);
+      const clean = [];
+      let cursor = 0;
+      for (const it of sorted) {
+        if (it.start < cursor || it.end > fullText.length) continue;
+        if (fullText.slice(it.start, it.end) !== it.found) continue;
+        clean.push(it);
+        cursor = it.end;
+      }
+      if (!clean.length) continue;
+
+      // 移除原有普通 run，保留 pPr
+      const pPr = wFirst(pEl, "pPr");
+      while (pEl.firstChild) pEl.removeChild(pEl.firstChild);
+      if (pPr) pEl.appendChild(pPr);
+
+      let pos = 0;
+      for (const it of clean) {
+        if (it.start > pos) {
+          appendRunText(xmlDoc, pEl, fullText.slice(pos, it.start), rPrTemplate);
+        }
+        appendDel(xmlDoc, pEl, it.found, revId++, author, dateIso, rPrTemplate);
+        appendIns(xmlDoc, pEl, it.suggest, revId++, author, dateIso, rPrTemplate);
+        pos = it.end;
+      }
+      if (pos < fullText.length) {
+        appendRunText(xmlDoc, pEl, fullText.slice(pos), rPrTemplate);
+      }
+    }
+
+    if (options.comments) {
+      for (const [pIdx, list] of comByPara.entries()) {
+        const pEl = paragraphs[pIdx];
+        if (!pEl) continue;
+        const msg = list
+          .map((it, idx) => `${list.length > 1 ? `(${idx + 1}) ` : ""}${it.message}${it.found ? `［${it.found} → ${it.suggest}］` : ""}`)
+          .join("\n");
+        addCommentToParagraph(xmlDoc, pEl, commentId++, msg, commentStore);
+      }
+    }
+
+    zip.file("word/document.xml", serializeXml(xmlDoc));
+
+    // 3. 在 word/settings.xml 中开启原生修订模式 <w:trackRevisions/>
+    const settingsEntry = zip.file("word/settings.xml");
+    if (settingsEntry) {
+      const sDoc = parseXml(await settingsEntry.async("string"));
+      if (!wFirst(sDoc.documentElement, "trackRevisions")) {
+        const tr = wEl(sDoc, "trackRevisions");
+        if (sDoc.documentElement.firstChild) {
+          sDoc.documentElement.insertBefore(tr, sDoc.documentElement.firstChild);
+        } else {
+          sDoc.documentElement.appendChild(tr);
+        }
+      }
+      zip.file("word/settings.xml", serializeXml(sDoc));
+    }
+
+    // 4. 写入 word/comments.xml 并注册关系与 Content_Types
+    if (commentStore.length > 0) {
+      let cDoc;
+      let nextStart = 0;
+      const existingComments = zip.file("word/comments.xml");
+      if (existingComments) {
+        cDoc = parseXml(await existingComments.async("string"));
+        nextStart = commentStore.length; // append safely
+      } else {
+        cDoc = parseXml(
+          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="${W_NS}"></w:comments>`
+        );
+      }
+      for (const item of commentStore) {
+        const c = wEl(cDoc, "comment");
+        c.setAttributeNS(W_NS, "w:id", String(item.id));
+        c.setAttributeNS(W_NS, "w:author", author);
+        c.setAttributeNS(W_NS, "w:date", dateIso);
+        c.setAttributeNS(W_NS, "w:initials", "CMC");
+        const p = wEl(cDoc, "p");
+        const r = wEl(cDoc, "r");
+        const t = wEl(cDoc, "t");
+        t.setAttributeNS(XML_NS, "xml:space", "preserve");
+        t.textContent = item.text;
+        r.appendChild(t);
+        p.appendChild(r);
+        c.appendChild(p);
+        cDoc.documentElement.appendChild(c);
+      }
+      zip.file("word/comments.xml", serializeXml(cDoc));
+
+      // 更新 [Content_Types].xml
+      const ctDoc = parseXml(await zip.file("[Content_Types].xml").async("string"));
+      const overrides = ctDoc.getElementsByTagNameNS(CT_NS, "Override");
+      let hasCt = false;
+      for (let i = 0; i < overrides.length; i++) {
+        if (overrides[i].getAttribute("PartName") === "/word/comments.xml") {
+          hasCt = true;
+          break;
+        }
+      }
+      if (!hasCt) {
+        const ov = ctDoc.createElementNS(CT_NS, "Override");
+        ov.setAttribute("PartName", "/word/comments.xml");
+        ov.setAttribute("ContentType", COMMENTS_CONTENT_TYPE);
+        ctDoc.documentElement.appendChild(ov);
+        zip.file("[Content_Types].xml", serializeXml(ctDoc));
+      }
+
+      // 更新 word/_rels/document.xml.rels
+      const relPath = "word/_rels/document.xml.rels";
+      const relDoc = parseXml(await zip.file(relPath).async("string"));
+      const rels = relDoc.getElementsByTagNameNS(REL_NS, "Relationship");
+      let hasRel = false;
+      const used = new Set();
+      for (let i = 0; i < rels.length; i++) {
+        used.add(rels[i].getAttribute("Id"));
+        if (rels[i].getAttribute("Type") === COMMENTS_REL_TYPE) hasRel = true;
+      }
+      if (!hasRel) {
+        let idx = 1;
+        while (used.has(`rId${idx}`)) idx++;
+        const rel = relDoc.createElementNS(REL_NS, "Relationship");
+        rel.setAttribute("Id", `rId${idx}`);
+        rel.setAttribute("Type", COMMENTS_REL_TYPE);
+        rel.setAttribute("Target", "comments.xml");
+        relDoc.documentElement.appendChild(rel);
+        zip.file(relPath, serializeXml(relDoc));
+      }
+      void nextStart;
+    }
+
+    return zip.generateAsync({
+      type: "blob",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    });
+  }
+
+  root.CMC_ENGINE = {
+    analyzeDocx,
+    buildRevisedDocx
+  };
+})(typeof window !== "undefined" ? window : globalThis);

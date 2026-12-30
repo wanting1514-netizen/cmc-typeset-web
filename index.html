@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">中</span>
+        <div>
+          <h1>《中医药文化》排版与校对工作台</h1>
+          <p class="subtitle">Chinese Medical Culture · Chinese Medicine and Culture</p>
+        </div>
+      </div>
+      <div class="privacy-badge" title="所有文件仅在您的浏览器内存中处理，绝不会上传至任何服务器">
+        <span class="dot"></span>
+        纯本地运行 · 零上传
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="intro-card">
+      <div class="intro-text">
+        <h2>拖入 Word 稿件，一键生成带<strong>原生修订模式</strong>的排版校对稿</h2>
+        <p>内置《中医药文化》中文版与 <em>Chinese Medicine and Culture</em> 英文版官方投稿模板参数、GB/T 15834 标点与全角/半角检查、常见易混词与中医药术语提示。同事在任意地点打开网页即可使用，稿件全程留在各自电脑本地。</p>
+      </div>
+      <div class="edition-switch" role="radiogroup" aria-label="选择刊别">
+        <button type="button" class="edition-btn active" data-edition="zh" aria-pressed="true">
+          <strong>中文版</strong>
+          <span>《中医药文化》官方模板</span>
+        </button>
+        <button type="button" class="edition-btn" data-edition="en" aria-pressed="false">
+          <strong>英文版</strong>
+          <span><em>Chinese Medicine and Culture</em></span>
+        </button>
+      </div>
+    </section>
+
+    <section class="upload-section">
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="点击或拖入 .docx 文件">
+        <input id="fileInput" type="file" accept=".docx" hidden />
+        <div class="drop-icon" aria-hidden="true">DOCX</div>
+        <p class="drop-title">点击选择或将 <code>.docx</code> 稿件拖入此处</p>
+        <p class="drop-hint">仅支持 .docx 格式（原文件不会被修改，结果将作为新文件下载）</p>
+      </div>
+
+      <div class="options-panel">
+        <h3>本次执行项目</h3>
+        <label class="opt-item">
+          <input type="checkbox" id="optFormat" checked />
+          <span>套用期刊字体、字号、行距与三线表边框（中文版 1.25 / 0.75 / 1.25 pt）</span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optPunct" checked />
+          <span>GB/T 15834 标点与全角/半角修订（保护 URL、DOI、小数、千分位与英文段）</span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optWords" checked />
+          <span>易混词、搭配规则与中医药术语检查（生成批注或修订建议）</span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optMeta" checked />
+          <span>必备结构与元数据体检（ORCID、中图分类号、GenAI 声明、结语、参考文献）</span>
+        </label>
+        <label class="opt-item">
+          <input type="checkbox" id="optComments" checked />
+          <span>将所有提示与待作者补填项写入 Word 批注（<code>&lt;w:comment&gt;</code>）</span>
+        </label>
+      </div>
+    </section>
+
+    <section id="workspace" class="workspace hidden">
+      <div class="toolbar">
+        <div class="file-info">
+          <span class="file-pill" id="fileName">—</span>
+          <span class="meta-pill" id="wordCount">—</span>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn btn-ghost" id="btnReanalyze">重新检查</button>
+          <button type="button" class="btn btn-ghost" id="btnExportJson">导出检查报告 (JSON)</button>
+          <button type="button" class="btn btn-primary" id="btnDownloadDocx">下载带修订模式的 Word</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span class="stat-num" id="statTotal">0</span>
+          <span class="stat-label">检出问题与建议</span>
+        </div>
+        <div class="stat-card accent-revise">
+          <span class="stat-num" id="statRevise">0</span>
+          <span class="stat-label">将写入修订模式（可勾选）</span>
+        </div>
+        <div class="stat-card accent-comment">
+          <span class="stat-num" id="statComment">0</span>
+          <span class="stat-label">将写入 Word 批注</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-num" id="statTables">0</span>
+          <span class="stat-label">表格（自动三线表）</span>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <div class="tabs" id="filterTabs">
+          <button type="button" class="tab active" data-filter="all">全部</button>
+          <button type="button" class="tab" data-filter="revise">自动修订</button>
+          <button type="button" class="tab" data-filter="comment">批注/待确认</button>
+          <button type="button" class="tab" data-filter="meta">模板体检</button>
+          <button type="button" class="tab" data-filter="term">术语/用词</button>
+          <button type="button" class="tab" data-filter="punct">标点/全半角</button>
+        </div>
+        <div class="bulk-toggle">
+          <button type="button" class="link-btn" id="btnSelectAll">全选</button>
+          <span>/</span>
+          <button type="button" class="link-btn" id="btnSelectNone">全不选</button>
+        </div>
+      </div>
+
+      <div id="issueList" class="issue-list" aria-live="polite"></div>
+
+      <div id="emptyState" class="empty-state hidden">
+        未发现符合筛选条件的项目。
+      </div>
+    </section>
+
+    <section class="spec-drawer">
+      <details>
+        <summary>查看当前内置规则摘要（中文版 / 英文版）</summary>
+        <div class="spec-columns">
+          <div>
+            <h4>中文版《中医药文化》官方投稿模板</h4>
+            <ul>
+              <li>中文题目：宋体三号（16 pt）加粗居中</li>
+              <li>英文题目：Times New Roman 小三（15 pt）加粗居中，实词首字母大写</li>
+              <li>摘要：宋体小四（12 pt），1.5 倍行距，150–300 字；关键词 3–6 个</li>
+              <li>正文：8000–12000 字，宋体小四，1.5 倍行距，首行缩进 2 字符</li>
+              <li>标题：<code>一、</code>黑体四号加粗；<code>（一）</code>楷体小四；<code>1.</code>宋体小四</li>
+              <li>表格：表题黑体五号居中，三线表线宽 <code>1.25 / 0.75 / 1.25 pt</code></li>
+              <li>图片：图题楷体五号居中（图下方）</li>
+              <li>结语：不用拟标题，上空一行</li>
+              <li>必备：第一/通信作者 ORCID、作者贡献度声明、GenAI 使用说明、GB/T 7714-2025 尾注</li>
+            </ul>
+          </div>
+          <div>
+            <h4>英文版 <em>Chinese Medicine and Culture</em> 官方模板</h4>
+            <ul>
+              <li>标题字号：一级 <code>Times New Roman 14 pt Bold</code>、二级 <code>13 pt</code>、三级 <code>12 pt</code></li>
+              <li>首页：<code>Author(中文)¹...✉</code>、单位、第一/通信作者身份及 ORCID</li>
+              <li>脏腑铁律：中医“肺/肾”不加 <code>s</code>（<code>the lung</code> / <code>the kidney</code>）；西医解剖加 <code>s</code></li>
+              <li>五类术语：人名 / 书名 / 中药材 / 方剂 / 穴位按“首次 / 再次 / 标题摘要关键词”检查</li>
+              <li><code>Notes</code>：文内引用 <code>(Note 1)</code> 须置于标点之前</li>
+              <li>必备：Acknowledgments、Funding、Ethical approval、Author Contributions、Conflicts of interest</li>
+              <li>非英文参考文献：英译题名 + 括号中文原题 + 末尾 <code>Chinese.</code></li>
+            </ul>
+          </div>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传。</p>
+  </footer>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="vendor/jszip.min.js"></script>
+  <script src="rules.js"></script>
+  <script src="docx_engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
