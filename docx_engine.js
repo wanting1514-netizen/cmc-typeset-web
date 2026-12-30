@@ -622,6 +622,37 @@
     }
   ];
 
+  // 英文实词首字母大写辅助（跳过常见虚词；保留已有缩写/全大写词）
+  const EN_MINOR_WORDS = new Set([
+    "a", "an", "and", "as", "at", "but", "by", "for", "in", "nor",
+    "of", "on", "or", "so", "the", "to", "up", "via", "with", "from", "into", "over"
+  ]);
+
+  function toEnTitleCase(str) {
+    const parts = str.split(/(\s+|-)/);
+    let wordIdx = 0;
+    return parts
+      .map((tok) => {
+        if (/^\s+$/.test(tok) || tok === "-") return tok;
+        const isFirst = wordIdx === 0;
+        wordIdx++;
+        // 保留全大写缩写（如 TCM, AI, DOI）或含大写字母的专有名词
+        if (/^[A-Z0-9]{2,}$/.test(tok) || /[a-z][A-Z]/.test(tok)) return tok;
+        const lower = tok.toLowerCase();
+        if (!isFirst && EN_MINOR_WORDS.has(lower)) return lower;
+        if (/^[a-z]/.test(tok)) return tok[0].toUpperCase() + tok.slice(1);
+        return tok;
+      })
+      .join("");
+  }
+
+  // 英文作者姓名“姓全大写、名首字母大写”（如 Wang Xukun -> WANG Xukun）
+  function normalizeEnAuthorName(name) {
+    const m = name.trim().match(/^([A-Z][a-z]+)(\s+[A-Z][a-zA-Z.\-]*(?:\s+[A-Z][a-zA-Z.\-]*)?)$/);
+    if (!m) return name;
+    return m[1].toUpperCase() + m[2];
+  }
+
   function scanAndNormalizeLabels(text, pIdx, edition, addIssue) {
     const table = edition === "zh" ? ZH_LABEL_NORMS : EN_LABEL_NORMS;
     for (const rule of table) {
@@ -646,9 +677,10 @@
       break;
     }
 
+    const s = text.trim();
+
     if (edition === "zh") {
-      const s = text.trim();
-      // 1. 中文刊不要“引言 / 前言 / 导言”标题 → 直接修订删除
+      // 1. 中文刊不要“引言 / 前言 / 导言 / 绪论”标题 → 直接修订删除
       if (/^(?:[一二三四五六七八九十\d]+[、.．\s]*)?(?:引言|前言|导言|绪论)\s*$/.test(s)) {
         addIssue({
           category: "meta",
@@ -680,7 +712,7 @@
         });
         return;
       }
-      // 3. 中文关键词内部用逗号/顿号/英文分号分隔或末尾带标点 → 自动修订为全角分号“；”且去末尾标点
+      // 3. 中文关键词分隔符规范为“；”并去掉末尾标点
       const kwMatch = text.match(/^(\s*(?:\[|【)?\s*关\s*键\s*词\s*(?:\]|】)?\s*[：:.;,、]?\s*)(.+)$/);
       if (kwMatch && text.length <= 200) {
         const kwBody = kwMatch[2];
@@ -703,7 +735,31 @@
           });
         }
       }
-      // 4. 表题/图题编号后误用冒号/句点 → 规范为空格（如“表1：” → “表1 ”）
+      // 4. 中文刊英文关键词：分号后统一一空格、去末尾标点、实词首字母大写
+      const enKwMatch = text.match(/^(\s*(?:\[|【)?\s*Keywords?\s*(?:\]|】)?\s*[：:.]?\s*)(.+)$/i);
+      if (enKwMatch && text.length <= 300) {
+        const body = enKwMatch[2];
+        const normBody = body
+          .split(/[;；]+/)
+          .map((w) => toEnTitleCase(w.trim().replace(/[.,;。；]+$/g, "")))
+          .filter(Boolean)
+          .join("; ");
+        if (normBody && normBody !== body) {
+          addIssue({
+            category: "meta",
+            action: "revise",
+            paraIdx: pIdx,
+            start: enKwMatch[1].length,
+            end: text.length,
+            found: body,
+            suggest: normBody,
+            before: enKwMatch[1],
+            after: "",
+            message: "《中医药文化》模板要求英文关键词所有实词首字母大写、分号分隔、末尾无标点。"
+          });
+        }
+      }
+      // 5. 表题/图题编号后误用冒号/句点 → 规范为全角空格；末尾去掉句号
       const capMatch = text.match(/^((?:表|图)\s*\d+)(\s*[：:.．、]\s*)/);
       if (capMatch && text.length <= 100) {
         addIssue({
@@ -719,7 +775,22 @@
           message: "表题/图题编号与名称之间不加冒号或句点，已规范为全角空格。"
         });
       }
-      // 5. 一级标题中文编号后误用点号或多余空格（如“一. ”→“一、”）
+      if (/^(?:表|图)\s*\d+/.test(s) && s.length <= 100 && /[。；]$/.test(s)) {
+        const trailIdx = text.lastIndexOf(s[s.length - 1]);
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: trailIdx,
+          end: trailIdx + 1,
+          found: s[s.length - 1],
+          suggest: "",
+          before: text.slice(Math.max(0, trailIdx - 12), trailIdx),
+          after: "",
+          message: "表题/图题末尾不加句号或分号。"
+        });
+      }
+      // 6. 一级标题中文编号后误用点号 → 顿号“、”；去掉标题末尾句号
       const h1Match = text.match(/^([一二三四五六七八九十]+)([.．]\s*)/);
       if (h1Match && text.length <= 60) {
         addIssue({
@@ -733,6 +804,213 @@
           before: h1Match[1],
           after: text.slice(h1Match[0].length, h1Match[0].length + 16),
           message: "中文一级标题汉字数字后应使用顿号“、”。"
+        });
+      }
+      // 7. 二级标题半角括号或多余顿号/句点：(一) / （一）、 → （一）
+      const h2Match = text.match(/^([（(]\s*[一二三四五六七八九十]+\s*[）)][、.．：:]?)/);
+      if (h2Match && text.length <= 60) {
+        const num = h2Match[1].replace(/[^\u4e00-\u9fff]/g, "");
+        const std = `（${num}）`;
+        if (h2Match[1] !== std) {
+          addIssue({
+            category: "meta",
+            action: "revise",
+            paraIdx: pIdx,
+            start: 0,
+            end: h2Match[1].length,
+            found: h2Match[1],
+            suggest: std,
+            before: "",
+            after: text.slice(h2Match[1].length, h2Match[1].length + 16),
+            message: "中文二级标题应统一为全角括号“（一）”，后面不加顿号/句点/冒号。"
+          });
+        }
+      }
+      // 8. 三级标题编号：1、 / 1． → 1.
+      const h3Match = text.match(/^(\d+)([、．]\s*)/);
+      if (h3Match && text.length <= 60 && !/^（/.test(s)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: h3Match[1].length,
+          end: h3Match[0].length,
+          found: h3Match[2],
+          suggest: ". ",
+          before: h3Match[1],
+          after: text.slice(h3Match[0].length, h3Match[0].length + 16),
+          message: "中文三级标题编号应统一为阿拉伯数字加半角点（如“1. ”）。"
+        });
+      }
+      // 9. 文末小标题规范化：作者贡献度声明 / 生成式人工智能使用说明 / 参考文献
+      if (/^作者贡献(?!度声明)(?:声明|度[：:]?)?\s*$/.test(s)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: text.length,
+          found: text,
+          suggest: "作者贡献度声明",
+          before: "",
+          after: "",
+          message: "模板规范标题为“作者贡献度声明”。"
+        });
+      }
+      if (/^(?:AI|AIGC|人工智能)使用说明[：:]?\s*$/i.test(s)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: text.length,
+          found: text,
+          suggest: "生成式人工智能使用说明",
+          before: "",
+          after: "",
+          message: "模板规范标题为“生成式人工智能使用说明”。"
+        });
+      }
+      if (/^参考文献\s*[：:.。]\s*$/.test(s)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: text.length,
+          found: text,
+          suggest: "参考文献",
+          before: "",
+          after: "",
+          message: "“参考文献”标题末尾不加冒号或句号。"
+        });
+      }
+      // 10. 一/二/三级标题末尾误加句号
+      if (
+        (/^[一二三四五六七八九十]+[、.．]/.test(s) || /^（[一二三四五六七八九十]+）/.test(s)) &&
+        s.length <= 60 &&
+        /[。；]$/.test(s)
+      ) {
+        const trailIdx = text.lastIndexOf(s[s.length - 1]);
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: trailIdx,
+          end: trailIdx + 1,
+          found: s[s.length - 1],
+          suggest: "",
+          before: text.slice(Math.max(0, trailIdx - 12), trailIdx),
+          after: "",
+          message: "各级标题末尾不加句号或分号。"
+        });
+      }
+      // 11. 英文作者姓全大写检测（如 Wang Xukun -> WANG Xukun）
+      if (/^[A-Z][a-z]+\s+[A-Z][a-z]+(?:[,\s，]+\s*[A-Z][a-z]+\s+[A-Z][a-z]+)*[\d,\s✉]*$/.test(s) && s.length <= 120) {
+        const fixed = s.replace(/([A-Z][a-z]+)(\s+[A-Z][a-z]+)/g, (all, ln, fn) => ln.toUpperCase() + fn);
+        if (fixed !== s) {
+          addIssue({
+            category: "meta",
+            action: "revise",
+            paraIdx: pIdx,
+            start: text.indexOf(s),
+            end: text.indexOf(s) + s.length,
+            found: s,
+            suggest: fixed,
+            before: "",
+            after: "",
+            message: "《中医药文化》模板要求英文作者“姓氏全大写，名首字母大写”。"
+          });
+        }
+      }
+      return;
+    }
+
+    // ===== 英文版（Chinese Medicine and Culture）自动规范化 =====
+    // 1. Keywords: 分隔符统一为 "; "，去末尾句号
+    const enKwMatch = text.match(/^(\s*(?:\[|【)?\s*Keywords?\s*(?:\]|】)?\s*[：:.]?\s*)(.+)$/i);
+    if (enKwMatch && text.length <= 360) {
+      const body = enKwMatch[2];
+      const normBody = body
+        .split(/[;；]+/)
+        .map((w) => w.trim().replace(/[.,;。；]+$/g, ""))
+        .filter(Boolean)
+        .join("; ");
+      if (normBody && normBody !== body) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: enKwMatch[1].length,
+          end: text.length,
+          found: body,
+          suggest: normBody,
+          before: enKwMatch[1],
+          after: "",
+          message: "英文刊 Keywords 应以“; ”分隔，且末尾不加标点。"
+        });
+      }
+    }
+    // 2. (Note N) 误放在标点后 → 自动修订挪到标点前
+    const noteAfterPunctRe = /([.,;:])(\s*)(\(Note\s+\d+\))/g;
+    let nm;
+    while ((nm = noteAfterPunctRe.exec(text)) !== null) {
+      const fixed = ` ${nm[3]}${nm[1]}`;
+      addIssue({
+        category: "meta",
+        action: "revise",
+        paraIdx: pIdx,
+        start: nm.index,
+        end: nm.index + nm[0].length,
+        found: nm[0],
+        suggest: fixed,
+        before: text.slice(Math.max(0, nm.index - 10), nm.index),
+        after: text.slice(nm.index + nm[0].length, nm.index + nm[0].length + 10),
+        message: "英文刊模板规定：(Note N) 须置于标点符号之前。"
+      });
+    }
+    // 3. 文末区块规范标题
+    const enBackNorms = [
+      [/^Acknowledg(?:e)?ments?[：:]?\s*$/i, "Acknowledgments"],
+      [/^Ethics?\s+approval[：:]?\s*$/i, "Ethical approval"],
+      [/^Ethical\s+approval[：:]\s*$/i, "Ethical approval"],
+      [/^Author\s+contributions?[：:]?\s*$/i, "Author contributions"],
+      [/^Conflicts?\s+of\s+interests?[：:]?\s*$/i, "Conflicts of interest"],
+      [/^Funding[：:]\s*$/i, "Funding"],
+      [/^References?[：:]?\s*$/i, "References"]
+    ];
+    for (const [re, std] of enBackNorms) {
+      if (re.test(s) && s !== std) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: text.length,
+          found: text,
+          suggest: std,
+          before: "",
+          after: "",
+          message: `英文刊文末规范标题为 “${std}”。`
+        });
+        break;
+      }
+    }
+    // 4. 英文作者姓全大写检测
+    if (/^[A-Z][a-z]+\s+[A-Z][a-z]+(?:[,\s]+\s*[A-Z][a-z]+\s+[A-Z][a-z]+)*[\d,\s✉]*$/.test(s) && s.length <= 120) {
+      const fixed = normalizeEnAuthorName(s);
+      if (fixed !== s) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: text.indexOf(s),
+          end: text.indexOf(s) + s.length,
+          found: s,
+          suggest: fixed,
+          before: "",
+          after: "",
+          message: "英文刊要求作者姓名“姓全大写，名首字母大写”。"
         });
       }
     }
@@ -994,6 +1272,19 @@
             message: msg
           });
         }
+      }
+      // 英文版尾注中含中文字符的文献，提示末尾注明 Chinese.
+      if (hasEndnotes && /[\u4e00-\u9fff]/.test(extraText.endnotes) && !/Chinese\./i.test(extraText.endnotes)) {
+        addIssue({
+          category: "meta",
+          action: "comment",
+          paraIdx: Math.max(0, texts.length - 1),
+          found: "尾注含中文文献但未见 Chinese.",
+          suggest: "末尾加 Chinese.",
+          before: "",
+          after: "",
+          message: "检测到英文版尾注参考文献含中文字符，按官方要求非英文文献须提供“英译标题 (中文原题). …… Chinese.”。"
+        });
       }
     }
 
