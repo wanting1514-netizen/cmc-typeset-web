@@ -112,6 +112,105 @@
     return el;
   }
 
+  // Strict OOXML CT_RPr element ordering (required by Word/WPS so sz/b/rFonts are never ignored)
+  const RPR_ORDER = [
+    "rStyle",
+    "rFonts",
+    "b",
+    "bCs",
+    "i",
+    "iCs",
+    "caps",
+    "smallCaps",
+    "strike",
+    "dstrike",
+    "outline",
+    "shadow",
+    "emboss",
+    "imprint",
+    "noProof",
+    "snapToGrid",
+    "vanish",
+    "webHidden",
+    "color",
+    "spacing",
+    "w",
+    "kern",
+    "position",
+    "sz",
+    "szCs",
+    "highlight",
+    "u",
+    "effect",
+    "bdr",
+    "shd",
+    "fitText",
+    "vertAlign",
+    "rtl",
+    "cs",
+    "em",
+    "lang",
+    "eastAsianLayout",
+    "specVanish",
+    "oMath"
+  ];
+
+  // Strict OOXML CT_PPr element ordering
+  const PPR_ORDER = [
+    "pStyle",
+    "keepNext",
+    "keepLines",
+    "pageBreakBefore",
+    "framePr",
+    "widowControl",
+    "numPr",
+    "suppressLineNumbers",
+    "pBdr",
+    "shd",
+    "tabs",
+    "suppressAutoHyphens",
+    "kinsoku",
+    "wordWrap",
+    "overflowPunct",
+    "topLinePunct",
+    "autoSpaceDE",
+    "autoSpaceDN",
+    "bidi",
+    "adjustRightInd",
+    "snapToGrid",
+    "spacing",
+    "ind",
+    "contextualSpacing",
+    "mirrorIndents",
+    "suppressOverlap",
+    "jc",
+    "textDirection",
+    "textAlignment",
+    "textboxTightWrap",
+    "outlineLvl",
+    "divId",
+    "cnfStyle",
+    "rPr",
+    "sectPr",
+    "pPrChange"
+  ];
+
+  function sortChildrenByOrder(parent, order) {
+    const rank = new Map();
+    order.forEach((name, idx) => rank.set(name, idx));
+    const nodes = [];
+    for (let i = 0; i < parent.childNodes.length; i++) {
+      const n = parent.childNodes[i];
+      if (n.nodeType === 1) nodes.push(n);
+    }
+    nodes.sort((a, b) => {
+      const ra = a.namespaceURI === W_NS && rank.has(a.localName) ? rank.get(a.localName) : 999;
+      const rb = b.namespaceURI === W_NS && rank.has(b.localName) ? rank.get(b.localName) : 999;
+      return ra - rb;
+    });
+    for (const n of nodes) parent.appendChild(n);
+  }
+
   function setRunStyle(xmlDoc, rPr, opts) {
     if (opts.asciiFont || opts.eastAsiaFont) {
       const rFonts = getOrCreateChild(xmlDoc, rPr, "rFonts", true);
@@ -122,13 +221,6 @@
       }
       if (opts.eastAsiaFont) {
         rFonts.setAttributeNS(W_NS, "w:eastAsia", opts.eastAsiaFont);
-      }
-    }
-    if (typeof opts.sizePt === "number") {
-      const halfPt = String(Math.round(opts.sizePt * 2));
-      for (const tag of ["sz", "szCs"]) {
-        const el = getOrCreateChild(xmlDoc, rPr, tag, false);
-        el.setAttributeNS(W_NS, "w:val", halfPt);
       }
     }
     if (typeof opts.bold === "boolean") {
@@ -142,6 +234,14 @@
         }
       }
     }
+    if (typeof opts.sizePt === "number") {
+      const halfPt = String(Math.round(opts.sizePt * 2));
+      for (const tag of ["sz", "szCs"]) {
+        const el = getOrCreateChild(xmlDoc, rPr, tag, false);
+        el.setAttributeNS(W_NS, "w:val", halfPt);
+      }
+    }
+    sortChildrenByOrder(rPr, RPR_ORDER);
   }
 
   function setParaStyle(xmlDoc, pEl, opts) {
@@ -164,6 +264,7 @@
         ind.setAttributeNS(W_NS, "w:firstLineChars", String(opts.firstLineChars));
       }
     }
+    sortChildrenByOrder(pPr, PPR_ORDER);
   }
 
   function applyThreeLineTable(xmlDoc, tblEl, topPt, midPt, bottomPt) {
@@ -1020,12 +1121,20 @@
           }
         }
 
-        const runs = wChildren(pEl, "r");
-        for (const r of runs) {
-          // 跳过只含脚注/尾注引用的上标 run，避免破坏角标格式
+        // 同步更新段落标记 pPr/rPr 的字号与字体，避免 Word 光标显示旧字号
+        const pPr = getOrCreateChild(xmlDoc, pEl, "pPr", true);
+        const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
+        setRunStyle(xmlDoc, pRpr, runOpts);
+        sortChildrenByOrder(pPr, PPR_ORDER);
+
+        // 更新段落内所有 run（含 hyperlink 内的 run；跳过纯脚注/尾注/批注引用 run）
+        const runs = pEl.getElementsByTagNameNS(W_NS, "r");
+        for (let ri = 0; ri < runs.length; ri++) {
+          const r = runs[ri];
           if (
             r.getElementsByTagNameNS(W_NS, "footnoteReference").length > 0 ||
-            r.getElementsByTagNameNS(W_NS, "endnoteReference").length > 0
+            r.getElementsByTagNameNS(W_NS, "endnoteReference").length > 0 ||
+            r.getElementsByTagNameNS(W_NS, "commentReference").length > 0
           ) {
             continue;
           }
