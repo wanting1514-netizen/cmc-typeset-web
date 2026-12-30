@@ -32,6 +32,7 @@
 
   function getOptions() {
     return {
+      galley: $("optGalley") ? $("optGalley").checked : true,
       format: $("optFormat").checked,
       punct: $("optPunct").checked,
       words: $("optWords").checked,
@@ -42,11 +43,14 @@
   }
 
   function categoryLabel(cat) {
-    return { punct: "标点/全半角", term: "术语/用词", meta: "版式体检", ref: "参考文献" }[cat] || cat;
+    return { punct: "标点/间距", term: "术语/拼音/拼写", meta: "版式/结构", ref: "参考文献" }[cat] || cat;
   }
 
   function filteredIssues() {
     if (state.filter === "all") return state.issues;
+    if (state.filter === "galley" || state.filter === "layout") {
+      return state.issues.filter((it) => (it.stage || (it.category === "meta" ? "layout" : "galley")) === state.filter);
+    }
     if (state.filter === "revise" || state.filter === "comment") {
       return state.issues.filter((it) => it.action === state.filter);
     }
@@ -57,10 +61,14 @@
     const active = state.issues.filter((it) => it.enabled);
     const revCount = active.filter((it) => it.action === "revise").length;
     const comCount = active.filter((it) => it.action === "comment").length;
+    const galleyCount = state.issues.filter((it) => (it.stage || (it.category === "meta" ? "layout" : "galley")) === "galley").length;
+    const layoutCount = state.issues.length - galleyCount;
     $("statTotal").textContent = state.issues.length;
     $("statRevise").textContent = revCount;
     $("statComment").textContent = comCount;
     $("statTables").textContent = state.stats ? state.stats.tableCount : 0;
+    if ($("statGalley")) $("statGalley").textContent = galleyCount;
+    if ($("statLayout")) $("statLayout").textContent = layoutCount;
   }
 
   function renderIssues() {
@@ -78,6 +86,9 @@
       .map((it) => {
         const badgeCls = it.action === "revise" ? "badge-revise" : "badge-comment";
         const badgeText = it.action === "revise" ? "修订模式" : "批注提醒";
+        const stage = it.stage || (it.category === "meta" ? "layout" : "galley");
+        const stageCls = stage === "galley" ? "badge-galley" : "badge-layout";
+        const stageText = stage === "galley" ? "清样" : "版式";
         const diffHtml =
           it.action === "revise"
             ? `<div class="issue-diff">${escapeHtml(it.before)}<del>${escapeHtml(it.found)}</del><ins>${escapeHtml(it.suggest)}</ins>${escapeHtml(it.after)}</div>`
@@ -87,6 +98,7 @@
             <input type="checkbox" data-id="${it.id}" ${it.enabled ? "checked" : ""} />
             <div>
               <div class="issue-head">
+                <span class="badge ${stageCls}">${stageText}</span>
                 <span class="badge ${badgeCls}">${badgeText}</span>
                 <span class="badge badge-cat">${categoryLabel(it.category)}</span>
                 <span class="issue-loc">${escapeHtml(it.locLabel || `第 ${it.paraIdx + 1} 段`)}</span>

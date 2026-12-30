@@ -111,6 +111,124 @@
     return { changed: false, fixed: raw };
   }
 
+  // 英文版独立药典拉丁名倒序识别（如 Keywords 或正文中单独出现的 Pinelliae Rhizoma）
+  const EN_HERB_REVERSED_STANDALONE_RE = new RegExp(
+    `\\b([A-Z][a-z]+(?:\\s+[A-Z]?[a-z]+){0,2})\\s+(${EN_HERB_PART_RE_SRC}(?:\\s+et\\s+${EN_HERB_PART_RE_SRC})?)\\b`,
+    "g"
+  );
+  const EN_HERB_PART_ONLY_RE = new RegExp(`^${EN_HERB_PART_RE_SRC}$`);
+  const EN_HERB_NON_LATIN_START = new Set([
+    "The", "This", "That", "These", "Those", "In", "Of", "For", "With", "From",
+    "And", "Or", "As", "To", "By", "On", "At", "A", "An", "Raw", "Processed",
+    "Crude", "Dried", "Fresh", "Whole", "Chinese", "Herbal", "Medicinal",
+    "Botanical", "Plant", "Root", "Leaf", "Flower", "Seed", "Fruit", "Bark",
+    "Stem", "Powder", "Extract", "Decoction", "Table", "Figure", "Note",
+    "Section", "Chapter", "Also", "Both", "Each", "Some", "Many", "Most",
+    "Such", "Like", "Into", "Upon", "Over", "Under", "Using", "Used", "Other",
+    "Another", "One", "Two", "Three", "Four", "Five", "First", "Second", "Third",
+    "Modern", "Classical", "Traditional", "Common", "Single", "Mixed", "Pure"
+  ]);
+  function isLikelyReversedHerbLatin(prefix) {
+    const tokens = (prefix || "").trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length || tokens.length > 3) return false;
+    const first = tokens[0];
+    if (EN_HERB_NON_LATIN_START.has(first)) return false;
+    if (EN_HERB_PART_ONLY_RE.test(first)) return false;
+    // 若包含非首词且首词不是拉丁属/种名，避免误伤 "Its rhizoma" 或 "Same Radix"
+    if (tokens.some((t) => EN_HERB_NON_LATIN_START.has(t))) return false;
+    return tokens.some((t) => /(?:ae|is|i|um|us|a|e)$/.test(t) && t.length >= 4);
+  }
+
+  // 英式 → 美式英语拼写映射表（Wolters Kluwer CMC 统一采用美式英语；排除 emphasis / synthesis 等美式合法名词）
+  const EN_UK_TO_US_MAP = {
+    standardise: "standardize",
+    standardised: "standardized",
+    standardising: "standardizing",
+    standardisation: "standardization",
+    analyse: "analyze",
+    analysed: "analyzed",
+    analysing: "analyzing",
+    optimise: "optimize",
+    optimised: "optimized",
+    optimising: "optimizing",
+    optimisation: "optimization",
+    characterise: "characterize",
+    characterised: "characterized",
+    characterising: "characterizing",
+    recognise: "recognize",
+    recognised: "recognized",
+    recognising: "recognizing",
+    emphasise: "emphasize",
+    emphasised: "emphasized",
+    emphasising: "emphasizing",
+    categorise: "categorize",
+    categorised: "categorized",
+    categorising: "categorizing",
+    synthesise: "synthesize",
+    synthesised: "synthesized",
+    synthesising: "synthesizing",
+    utilise: "utilize",
+    utilised: "utilized",
+    utilising: "utilizing",
+    utilisation: "utilization",
+    summarise: "summarize",
+    summarised: "summarized",
+    normalise: "normalize",
+    normalised: "normalized",
+    normalisation: "normalization",
+    prioritise: "prioritize",
+    prioritised: "prioritized",
+    visualise: "visualize",
+    visualised: "visualized",
+    minimise: "minimize",
+    minimised: "minimized",
+    maximise: "maximize",
+    maximised: "maximized",
+    organise: "organize",
+    organised: "organized",
+    organising: "organizing",
+    organisation: "organization",
+    organisations: "organizations",
+    centre: "center",
+    centres: "centers",
+    fibre: "fiber",
+    fibres: "fibers",
+    litre: "liter",
+    litres: "liters",
+    colour: "color",
+    colours: "colors",
+    flavour: "flavor",
+    flavours: "flavors",
+    behaviour: "behavior",
+    behaviours: "behaviors",
+    tumour: "tumor",
+    tumours: "tumors",
+    odour: "odor",
+    odours: "odors",
+    favour: "favor",
+    favours: "favors",
+    favourable: "favorable",
+    liquorice: "licorice",
+    judgement: "judgment",
+    judgements: "judgments",
+    oesophagus: "esophagus",
+    oedema: "edema",
+    anaemia: "anemia",
+    diarrhoea: "diarrhea",
+    haemorrhage: "hemorrhage",
+    paediatric: "pediatric",
+    paediatrics: "pediatrics",
+    aetiology: "etiology",
+    gynaecology: "gynecology",
+    leukaemia: "leukemia",
+    foetus: "fetus",
+    foetal: "fetal",
+    ageing: "aging",
+    modelling: "modeling",
+    labelling: "labeling",
+    labelled: "labeled"
+  };
+
   // 标准现代汉语拼音音节全表（小写、无声调，用于连写拼音逐字切分）
   const EN_PINYIN_SYLLABLES = new Set((
     "a ai an ang ao " +
@@ -1225,6 +1343,9 @@
     LATIN_GLOBAL_RE,
     FW_ALNUM_RE,
     EN_HERB_PART_RE_SRC,
+    EN_HERB_REVERSED_STANDALONE_RE,
+    isLikelyReversedHerbLatin,
+    EN_UK_TO_US_MAP,
     reorderHerbLatin,
     EN_PINYIN_SYLLABLES,
     splitPinyinSyllables,

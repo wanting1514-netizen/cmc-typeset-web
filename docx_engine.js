@@ -942,7 +942,7 @@
       const ilvlEl = wFirst(numPr, "ilvl");
       const numId = nidEl ? nidEl.getAttributeNS(W_NS, "val") || nidEl.getAttribute("w:val") : null;
       const ilvl = ilvlEl ? ilvlEl.getAttributeNS(W_NS, "val") || ilvlEl.getAttribute("w:val") || "0" : "0";
-      if (numId && numberingMap.numToAbs.has(String(numId))) {
+      if (numId && numberingMap.numToAbs && numberingMap.numToAbs.has(String(numId))) {
         const absId = numberingMap.numToAbs.get(String(numId));
         const lvlMap = numberingMap.absLevels.get(absId);
         const info = lvlMap && (lvlMap.get(String(ilvl)) || lvlMap.get("0"));
@@ -1684,7 +1684,7 @@
       const c = node.childNodes[i];
       if (c.nodeType !== 1) continue;
       if (c.namespaceURI !== W_NS) return false;
-      if (c.localName === "rPr") continue;
+      if (c.localName === "rPr" || c.localName === "lastRenderedPageBreak") continue;
       if (c.localName === "t") {
         hasT = true;
         continue;
@@ -1961,10 +1961,67 @@
 
     const clsCtx = { seenEnTitle: false, seenZhTitle: false, seenAbstract: false, expectAbstractBody: false, inBody: false, inNotes: false };
     const seenTerms = new Map(); // normalizedKey -> { category, firstParaIdx, term }
+    const learnedPinyinMap = new Map(); // lowercase merged token -> Title-Cased split pinyin
+    const coveredSpansByPara = new Map(); // pIdx -> Array<[start, end]>
+    const glossaryHerbCjk = new Set(Object.keys(glossary.herbs || {}));
+    const markCovered = (pIdx, s, e) => {
+      if (!coveredSpansByPara.has(pIdx)) coveredSpansByPara.set(pIdx, []);
+      coveredSpansByPara.get(pIdx).push([s, e]);
+    };
+    const isCovered = (pIdx, s, e) => {
+      const spans = coveredSpansByPara.get(pIdx);
+      if (!spans) return false;
+      return spans.some(([a, b]) => s < b && e > a);
+    };
+    const recordLearnedPinyin = (oldTerm, newPinyin) => {
+      if (!oldTerm || !newPinyin || oldTerm === newPinyin) return;
+      const oldTokens = oldTerm.trim().split(/[\s\-]+/).filter(Boolean);
+      const newTokens = newPinyin.trim().split(/\s+/).filter(Boolean);
+      if (oldTokens.length === 1 && /^[A-Za-z]{4,}$/.test(oldTokens[0])) {
+        const key = oldTokens[0].toLowerCase();
+        if (newTokens.length >= 2 || oldTokens[0] !== newPinyin) {
+          learnedPinyinMap.set(key, newPinyin);
+        }
+        return;
+      }
+      // 多词炮制品（如 Qing Banxia -> Qing Ban Xia）：提取发生切分的单个连写词（banxia -> Ban Xia）
+      if (oldTokens.length >= 2 && newTokens.length > oldTokens.length) {
+        let prefixMatch = 0;
+        while (
+          prefixMatch < oldTokens.length &&
+          prefixMatch < newTokens.length &&
+          oldTokens[prefixMatch].toLowerCase() === newTokens[prefixMatch].toLowerCase()
+        ) {
+          prefixMatch++;
+        }
+        let suffixMatch = 0;
+        while (
+          suffixMatch < oldTokens.length - prefixMatch &&
+          suffixMatch < newTokens.length - prefixMatch &&
+          oldTokens[oldTokens.length - 1 - suffixMatch].toLowerCase() ===
+            newTokens[newTokens.length - 1 - suffixMatch].toLowerCase()
+        ) {
+          suffixMatch++;
+        }
+        const remOld = oldTokens.slice(prefixMatch, oldTokens.length - suffixMatch);
+        const remNew = newTokens.slice(prefixMatch, newTokens.length - suffixMatch);
+        if (remOld.length === 1 && /^[A-Za-z]{4,}$/.test(remOld[0]) && remNew.length >= 2) {
+          learnedPinyinMap.set(remOld[0].toLowerCase(), remNew.join(" "));
+        }
+      }
+    };
+    const addIssueTracked = (item) => {
+      if (item.action === "revise" && item.start != null && item.end != null) {
+        markCovered(item.paraIdx, item.start, item.end);
+      }
+      addIssue(item);
+    };
     let inSkipBack = false;
 
     const TERM_PAREN_RE =
       /([A-Za-z][A-Za-z\x27’\-]*(?:\s+[A-Za-z][A-Za-z\x27’\-]*){0,5})(\s*)([（(])([^()（）]{1,160})([)）])/g;
+    const REVERSED_PINYIN_PAREN_RE =
+      /[（(]([A-Za-z][A-Za-z\s\-]{1,36})\s*[,，;；、]\s*([\u4e00-\u9fff]{2,10})[)）]/g;
 
     paragraphs.forEach((pEl, pIdx) => {
       if (isInsideTableCell(pEl)) {
@@ -2001,6 +2058,29 @@
         scanLimit = findEnTitleEnd(rawText);
       }
       const scanText = rawText.slice(0, scanLimit);
+
+      // 检测英文释义后倒置的 (tangxi, 汤洗) 写法（仅批注建议，不篡改英译）
+      REVERSED_PINYIN_PAREN_RE.lastIndex = 0;
+      let rpm;
+      while ((rpm = REVERSED_PINYIN_PAREN_RE.exec(scanText)) !== null) {
+        const pyCand = rpm[1].trim();
+        const cjkCand = rpm[2].trim();
+        const splitPy = rules.splitPinyinSyllables ? rules.splitPinyinSyllables(pyCand, cjkCand.length) : null;
+        if (!splitPy) continue;
+        const rSn = snippetAround(rawText, rpm.index, rpm.index + rpm[0].length);
+        markCovered(pIdx, rpm.index, rpm.index + rpm[0].length);
+        addIssue({
+          category: "term",
+          stage: "galley",
+          action: "comment",
+          paraIdx: pIdx,
+          found: rpm[0],
+          suggest: `${splitPy} (${cjkCand} ...)`,
+          before: rSn.before,
+          after: rSn.after,
+          message: `英文刊术语规范：检测到“英文释义 (pinyin, 中文)”倒置写法，按本刊规范应为“Pinyin (中文 English)”，建议改为 “${splitPy} (${cjkCand} ...)”。`
+        });
+      }
 
       TERM_PAREN_RE.lastIndex = 0;
       let m;
@@ -2110,8 +2190,9 @@
             if (stripped && /[A-Za-z]/.test(stripped)) {
               const foundSpan = rawText.slice(termStart, parenEnd);
               const suggestSpan = `${fixedTerm} (${stripped})`;
+              if (fixedTerm !== cleanTerm) recordLearnedPinyin(cleanTerm, fixedTerm);
               if (foundSpan !== suggestSpan) {
-                addIssue({
+                addIssueTracked({
                   category: "term",
                   action: "revise",
                   paraIdx: pIdx,
@@ -2148,7 +2229,10 @@
               .replace(/^[;；,，:：、·\s]+/, "")
               .trim();
             const notes = [];
-            if (fixedTerm !== cleanTerm) notes.push(`拼音逐字分写（${cleanTerm} → ${fixedTerm}）`);
+            if (fixedTerm !== cleanTerm) {
+              recordLearnedPinyin(cleanTerm, fixedTerm);
+              notes.push(`拼音逐字分写（${cleanTerm} → ${fixedTerm}）`);
+            }
             if (stripped && /[;；,，:：、]/.test(inner)) notes.push("去除非法分隔符");
             if (stripped && rules.reorderHerbLatin) {
               const reord = rules.reorderHerbLatin(stripped);
@@ -2161,7 +2245,7 @@
               const foundSpan = rawText.slice(termStart, parenEnd);
               const suggestSpan = `${fixedTerm} (${stripped})`;
               if (foundSpan !== suggestSpan) {
-                addIssue({
+                addIssueTracked({
                   category: "term",
                   action: "revise",
                   paraIdx: pIdx,
@@ -2179,7 +2263,7 @@
             const normCode = normalizeAcuCode(acuMatch[1]);
             const suggest = ` (${normCode})`;
             if (rawText.slice(parenStart, parenEnd) !== suggest) {
-              addIssue({
+              addIssueTracked({
                 category: "term",
                 action: "revise",
                 paraIdx: pIdx,
@@ -2195,7 +2279,8 @@
           } else if (category === "formula") {
             const cjkM = inner.match(/[\u4e00-\u9fff]+/);
             const fixedTerm = fixMergedPinyin(cleanTerm, cjkM ? cjkM[0].length : 0);
-            addIssue({
+            if (fixedTerm !== cleanTerm) recordLearnedPinyin(cleanTerm, fixedTerm);
+            addIssueTracked({
               category: "term",
               action: "revise",
               paraIdx: pIdx,
@@ -2223,18 +2308,57 @@
                 message: "英文刊人名/术语规范：标题/摘要/关键词中人名及术语仅保留 pinyin，不带中文（此处含生卒年份，请人工确认是否保留年份）。"
               });
             } else {
-              addIssue({
-                category: "term",
-                action: "revise",
-                paraIdx: pIdx,
-                start: parenStart,
-                end: parenEnd,
-                found: rawText.slice(parenStart, parenEnd),
-                suggest: "",
-                before: sn.before,
-                after: sn.after,
-                message: "英文刊人名/术语规范：标题/摘要/关键词中仅保留 pinyin，删去括号内中文。"
-              });
+              const cjkFront = (inner.match(/^[\u4e00-\u9fff]+/) || [""])[0];
+              const frontNar =
+                cjkFront.length >= 2 && !/[-]/.test(cleanTerm) && rules.splitPinyinSyllables
+                  ? narrowTermToPinyin(cleanTerm, termStart, cjkFront.length)
+                  : { term: cleanTerm, start: termStart, fixed: cleanTerm };
+              const effFrontTerm = frontNar.term;
+              const effFrontStart = frontNar.start;
+              const effFrontTokens = effFrontTerm.trim().split(/[\s\-]+/).filter(Boolean);
+              const shouldSplitFront =
+                cjkFront.length >= 2 &&
+                !/[-]/.test(effFrontTerm) &&
+                rules.splitPinyinSyllables &&
+                (effFrontTokens.length === 1 ||
+                  (effFrontTokens.some((t) => /^[a-z]+$/.test(t)) && effFrontTokens.length <= cjkFront.length) ||
+                  (effFrontTokens.length < cjkFront.length &&
+                    (glossaryHerbCjk.has(cjkFront.slice(-2)) ||
+                      glossaryHerbCjk.has(cjkFront.slice(-3)) ||
+                      learnedPinyinMap.has(effFrontTokens[effFrontTokens.length - 1].toLowerCase()))));
+              const fixedFront = shouldSplitFront
+                ? rules.splitPinyinSyllables(effFrontTerm, cjkFront.length) || effFrontTerm
+                : effFrontTerm;
+              if (fixedFront !== effFrontTerm) {
+                const fSn = snippetAround(rawText, effFrontStart, parenEnd);
+                recordLearnedPinyin(effFrontTerm, fixedFront);
+                addIssueTracked({
+                  category: "term",
+                  stage: "galley",
+                  action: "revise",
+                  paraIdx: pIdx,
+                  start: effFrontStart,
+                  end: parenEnd,
+                  found: rawText.slice(effFrontStart, parenEnd),
+                  suggest: fixedFront,
+                  before: fSn.before,
+                  after: fSn.after,
+                  message: `英文刊术语拼音规范：标题/摘要/关键词中仅保留逐字分写且首字母大写的 pinyin（${effFrontTerm} → ${fixedFront}），并删去括号内中文与释义。`
+                });
+              } else {
+                addIssueTracked({
+                  category: "term",
+                  action: "revise",
+                  paraIdx: pIdx,
+                  start: parenStart,
+                  end: parenEnd,
+                  found: rawText.slice(parenStart, parenEnd),
+                  suggest: "",
+                  before: sn.before,
+                  after: sn.after,
+                  message: "英文刊人名/术语规范：标题/摘要/关键词中仅保留 pinyin，删去括号内中文。"
+                });
+              }
             }
           }
           continue;
@@ -2247,7 +2371,7 @@
           if (hasYears && hasCJK) {
             // 仅删中文与紧随逗号，保留 (1925–2008) 生卒年份
             const cleaned = inner.replace(/[\u4e00-\u9fff]+\s*[,，;；、]?\s*/g, "").trim();
-            addIssue({
+            addIssueTracked({
               category: "term",
               action: "revise",
               paraIdx: pIdx,
@@ -2260,7 +2384,7 @@
               message: `英文刊术语规范：“${matchedName}”已在第 ${prev.firstParaIdx + 1} 段首次出现并加注，后续出现仅保留 pinyin（已保留年份）。`
             });
           } else {
-            addIssue({
+            addIssueTracked({
               category: "term",
               action: "revise",
               paraIdx: pIdx,
@@ -2282,7 +2406,7 @@
           const normCode = normalizeAcuCode(acuMatch[1]);
           const suggest = ` (${normCode})`;
           if (hasCJK || acuMatch[1] !== normCode || open === "（" || close === "）") {
-            addIssue({
+            addIssueTracked({
               category: "term",
               action: "revise",
               paraIdx: pIdx,
@@ -2323,13 +2447,14 @@
               const badSep = /[;；,，:：、]/.test(sep);
               const badPinyin = fixedTerm !== cleanTerm;
               const badParen = open === "（" || close === "）" || ws !== " ";
+              if (badPinyin) recordLearnedPinyin(cleanTerm, fixedTerm);
               if (badSep || badPinyin || badParen) {
                 const reasons = [];
                 if (badPinyin) reasons.push(`拼音逐字分写（${cleanTerm} → ${fixedTerm}）`);
                 if (badSep) reasons.push("书名号与英文之间用空格、不加分号/逗号");
                 if (badParen) reasons.push("使用半角圆括号且左括号前留 1 个空格");
                 seenTerms.set(normalizeKey(fixedTerm), { category, firstParaIdx: pIdx, term: fixedTerm });
-                addIssue({
+                addIssueTracked({
                   category: "term",
                   action: "revise",
                   paraIdx: pIdx,
@@ -2377,14 +2502,17 @@
 
             if (badPinyin || badSep || reord.changed || badParen) {
               const reasons = [];
-              if (badPinyin) reasons.push(`拼音逐字分写并首字母大写（${effTerm} → ${fixedTerm}）`);
+              if (badPinyin) {
+                recordLearnedPinyin(effTerm, fixedTerm);
+                reasons.push(`拼音逐字分写并首字母大写（${effTerm} → ${fixedTerm}）`);
+              }
               if (badSep) reasons.push(`中文名与拉丁名间仅用单个空格、不加“${sep.trim()}”`);
               if (reord.changed) reasons.push(`药典拉丁名语序改为药用部位在前（${hm[3].trim()} → ${latinPart}）`);
               if (badParen) reasons.push("使用半角圆括号且左括号前留 1 个空格");
               seenTerms.set(normalizeKey(effTerm), { category, firstParaIdx: pIdx, term: effTerm });
               seenTerms.set(normalizeKey(fixedTerm), { category, firstParaIdx: pIdx, term: fixedTerm });
               const effSn = snippetAround(rawText, effStart, parenEnd);
-              addIssue({
+              addIssueTracked({
                 category: "term",
                 action: "revise",
                 paraIdx: pIdx,
@@ -2466,11 +2594,14 @@
             const badParen = open === "（" || close === "）" || ws !== " ";
             if (badPinyin || badSep || badParen) {
               const reasons = [];
-              if (badPinyin) reasons.push(`拼音逐字分写（${cleanTerm} → ${fixedTerm}）`);
+              if (badPinyin) {
+                recordLearnedPinyin(cleanTerm, fixedTerm);
+                reasons.push(`拼音逐字分写（${cleanTerm} → ${fixedTerm}）`);
+              }
               if (badSep) reasons.push(`中文名与英译间仅用空格、不加“${sep.trim()}”`);
               if (badParen) reasons.push("使用半角圆括号且左括号前留 1 个空格");
               seenTerms.set(normalizeKey(fixedTerm), { category, firstParaIdx: pIdx, term: fixedTerm });
-              addIssue({
+              addIssueTracked({
                 category: "term",
                 action: "revise",
                 paraIdx: pIdx,
@@ -2515,9 +2646,69 @@
             }
           }
         } else if (category === "name_or_term" && !hasYears) {
-          // 已知中药仅写 (半夏) 缺拉丁名时（排除“制半夏/清半夏”等不在原始药名表内的炮制品），提醒补全
+          // 通用中医药术语/炮制饮片拼音逐字分写与首字母大写（保护 Li Shizhen / Wang Xuetai 等人名）
+          const cjkHead = (inner.match(/^[\u4e00-\u9fff]+/) || [""])[0];
           const cjkOnly = (inner.match(/^[\u4e00-\u9fff]+$/) || [""])[0];
           const gHerbOnly = cjkOnly && glossary.herbs ? glossary.herbs[cjkOnly] : null;
+          const termTokens = cleanTerm.trim().split(/[\s\-]+/).filter(Boolean);
+          const hasHerbSuffix =
+            cjkHead.length >= 2 &&
+            (glossaryHerbCjk.has(cjkHead.slice(-2)) ||
+              glossaryHerbCjk.has(cjkHead.slice(-3)) ||
+              learnedPinyinMap.has(termTokens[termTokens.length - 1].toLowerCase()));
+          const isTcmPinyinTrigger =
+            cjkHead.length >= 2 &&
+            !/[-]/.test(cleanTerm) &&
+            rules.splitPinyinSyllables &&
+            (termTokens.length === 1 ||
+              (termTokens.some((t) => /^[a-z]+$/.test(t)) && termTokens.length <= cjkHead.length) ||
+              (termTokens.length < cjkHead.length && hasHerbSuffix));
+
+          let fixedTerm = cleanTerm;
+          let effStart = termStart;
+          if (isTcmPinyinTrigger) {
+            const nar = narrowTermToPinyin(cleanTerm, termStart, cjkHead.length);
+            if (nar.fixed && nar.fixed !== nar.term) {
+              fixedTerm = nar.fixed;
+              effStart = nar.start;
+              recordLearnedPinyin(nar.term, nar.fixed);
+              seenTerms.set(normalizeKey(nar.term), { category, firstParaIdx: pIdx, term: nar.term });
+              seenTerms.set(normalizeKey(nar.fixed), { category, firstParaIdx: pIdx, term: nar.fixed });
+            }
+          }
+
+          const tm = inner.match(/^([\u4e00-\u9fff]+)([;；,，:：、]\s*)([A-Za-z].+)$/);
+          const badPinyin = effStart !== termStart || fixedTerm !== cleanTerm;
+          const badSep = Boolean(tm);
+          const badParen = open === "（" || close === "）" || ws !== " ";
+
+          if (badPinyin || (badSep && !gHerbOnly) || (badPinyin && badParen)) {
+            const newInner = tm ? `${tm[1]} ${tm[3].trim()}` : inner.trim();
+            const suggestStr = `${fixedTerm} (${newInner})`;
+            const foundStr = rawText.slice(effStart, parenEnd);
+            if (foundStr !== suggestStr) {
+              const effSn = snippetAround(rawText, effStart, parenEnd);
+              const reasons = [];
+              if (badPinyin) reasons.push(`拼音逐字分写并首字母大写（${rawText.slice(effStart, termStart + cleanTerm.length)} → ${fixedTerm}）`);
+              if (badSep) reasons.push(`中文与英译之间仅用单个空格、不加“${tm[2].trim()}”`);
+              if (badParen) reasons.push("使用半角圆括号且左括号前留 1 个空格");
+              addIssueTracked({
+                category: "term",
+                stage: "galley",
+                action: "revise",
+                paraIdx: pIdx,
+                start: effStart,
+                end: parenEnd,
+                found: foundStr,
+                suggest: suggestStr,
+                before: effSn.before,
+                after: effSn.after,
+                message: `英文刊术语拼音规范：${reasons.join("；")}（如 Pao Zhi (炮制)、Qing Ban Xia (清半夏)）。`
+              });
+            }
+          }
+
+          // 已知中药仅写 (半夏) 缺拉丁名时，保留批注提醒补齐（不与上面的拼音修订冲突）
           if (gHerbOnly) {
             addIssue({
               category: "term",
@@ -2529,28 +2720,121 @@
               after: sn.after,
               message: `英文刊药材规范：药材“${cjkOnly}”正文首次出现建议补齐药典拉丁名 “${gHerbOnly.pinyin} (${cjkOnly} ${gHerbOnly.latin})”。`
             });
-          } else {
-            // 仅去除中文术语与英译之间的非法分号/逗号（如 Ben Cao (本草; materia medica)），绝不拆分人名或穴位
-            const tm = inner.match(/^([\u4e00-\u9fff]+)([;；,，:：、]\s*)([A-Za-z].+)$/);
-            if (tm) {
-              const suggest = ` (${tm[1]} ${tm[3].trim()})`;
-              addIssue({
-                category: "term",
-                action: "revise",
-                paraIdx: pIdx,
-                start: parenStart,
-                end: parenEnd,
-                found: rawText.slice(parenStart, parenEnd),
-                suggest,
-                before: sn.before,
-                after: sn.after,
-                message: `英文刊术语规范：括号内中文与英译之间应使用单个空格，不加“${tm[2].trim()}”。`
-              });
-            }
+          } else if (tm && !badPinyin) {
+            const suggest = ` (${tm[1]} ${tm[3].trim()})`;
+            addIssueTracked({
+              category: "term",
+              action: "revise",
+              paraIdx: pIdx,
+              start: parenStart,
+              end: parenEnd,
+              found: rawText.slice(parenStart, parenEnd),
+              suggest,
+              before: sn.before,
+              after: sn.after,
+              message: `英文刊术语规范：括号内中文与英译之间应使用单个空格，不加“${tm[2].trim()}”。`
+            });
           }
         }
       }
     });
+
+    // Pass 2：全文拼音一致性统一（如裸出现的 Banxia / Paozhi）+ 独立倒序药典拉丁名重排
+    const learnedKeys = [...learnedPinyinMap.keys()].sort((a, b) => b.length - a.length);
+    const barePinyinRe = learnedKeys.length
+      ? new RegExp(`\\b(${learnedKeys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi")
+      : null;
+    const standaloneHerbRe = rules.EN_HERB_REVERSED_STANDALONE_RE
+      ? new RegExp(rules.EN_HERB_REVERSED_STANDALONE_RE.source, "g")
+      : null;
+
+    if (barePinyinRe || standaloneHerbRe) {
+      const ctx2 = { seenEnTitle: false, seenZhTitle: false, seenAbstract: false, expectAbstractBody: false, inBody: false, inNotes: false };
+      let inSkip2 = false;
+      paragraphs.forEach((pEl, pIdx) => {
+        const { rawText } = collectEditableRuns(pEl);
+        if (!rawText || !rawText.trim()) return;
+        const trimmed = rawText.trim();
+        const inTable = isInsideTableCell(pEl);
+        const pType = inTable ? "body" : classifyEnParagraph(rawText, ctx2);
+        if (pType === "en_abstract" || pType === "en_keywords") ctx2.seenAbstract = true;
+        if (pType === "h1" || pType === "h2" || pType === "h3") ctx2.inBody = true;
+        if (pType === "en_notes_heading") {
+          ctx2.inNotes = true;
+          inSkip2 = false;
+          return;
+        }
+        if (pType === "en_back_heading" || (!inTable && BACK_SKIP_HEADING_RE.test(trimmed))) {
+          ctx2.inNotes = false;
+          inSkip2 = true;
+          return;
+        }
+        if (SKIP_TYPES.has(pType) || inSkip2) return;
+
+        let scanLimit = rawText.length;
+        if (pType === "en_title") scanLimit = findEnTitleEnd(rawText);
+        const scanText = rawText.slice(0, scanLimit);
+        const protMask = rules.buildProtectedMask(rawText);
+
+        // 2a. 全文裸连写/小写拼音统一
+        if (barePinyinRe) {
+          barePinyinRe.lastIndex = 0;
+          let bm;
+          while ((bm = barePinyinRe.exec(scanText)) !== null) {
+            const s = bm.index;
+            const e = s + bm[0].length;
+            if (protMask[s] || isCovered(pIdx, s, e)) continue;
+            const prevCh = s > 0 ? rawText[s - 1] : "";
+            const nextCh = e < rawText.length ? rawText[e] : "";
+            if (prevCh === "/" || nextCh === "/") continue;
+            const targetPinyin = learnedPinyinMap.get(bm[0].toLowerCase());
+            if (!targetPinyin || bm[0] === targetPinyin) continue;
+            const sn2 = snippetAround(rawText, s, e);
+            addIssueTracked({
+              category: "term",
+              stage: "galley",
+              action: "revise",
+              paraIdx: pIdx,
+              start: s,
+              end: e,
+              found: bm[0],
+              suggest: targetPinyin,
+              before: sn2.before,
+              after: sn2.after,
+              message: `清样全文拼音一致性规范：文中已规范为逐字分写拼音 “${targetPinyin}”，此处 “${bm[0]}” 同步统一。`
+            });
+          }
+        }
+
+        // 2b. 独立倒序药典拉丁名重排（如 Keywords 或正文括号外的 Pinelliae Rhizoma）
+        if (standaloneHerbRe && rules.isLikelyReversedHerbLatin && rules.reorderHerbLatin) {
+          standaloneHerbRe.lastIndex = 0;
+          let hm;
+          while ((hm = standaloneHerbRe.exec(scanText)) !== null) {
+            const s = hm.index;
+            const e = s + hm[0].length;
+            if (protMask[s] || isCovered(pIdx, s, e)) continue;
+            if (!rules.isLikelyReversedHerbLatin(hm[1])) continue;
+            const reord = rules.reorderHerbLatin(hm[0]);
+            if (!reord.changed || reord.fixed === hm[0]) continue;
+            const sn2 = snippetAround(rawText, s, e);
+            addIssueTracked({
+              category: "term",
+              stage: "galley",
+              action: "revise",
+              paraIdx: pIdx,
+              start: s,
+              end: e,
+              found: hm[0],
+              suggest: reord.fixed,
+              before: sn2.before,
+              after: sn2.after,
+              message: `英文刊药典拉丁名语序规范：药用部位应置于属/种加词之前（${hm[0]} → ${reord.fixed}）。`
+            });
+          }
+        }
+      });
+    }
   }
 
   // 英文版标点（全角误用/括号空格）、Fig/Table/Note 位置与顺序交叉核对、ORCID 格式校验
@@ -2603,6 +2887,7 @@
           const sn = snippetAround(rawText, orcidM.index, orcidM.index + orcidM[0].length);
           addIssue({
             category: "meta",
+            stage: "galley",
             action: "comment",
             paraIdx: pIdx,
             found: orcidM[1],
@@ -2850,6 +3135,487 @@
     }
   }
 
+  // 清样全面审校扫描器（阶段 1）：标题句点与连续编号、重复词、标点空格、英美拼写、引文与参考文献交叉核对、占位符残留
+  function scanGalleyProofread(paragraphs, edition, rules, refEntries, hasEndnotes, addIssue) {
+    const CN_NUM_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+    const parseCnNum = (str) => {
+      if (!str) return null;
+      if (CN_NUM_MAP[str]) return CN_NUM_MAP[str];
+      if (str.startsWith("十")) return 10 + (CN_NUM_MAP[str.slice(1)] || 0);
+      if (str.includes("十")) {
+        const [a, b] = str.split("十");
+        return (CN_NUM_MAP[a] || 1) * 10 + (CN_NUM_MAP[b] || 0);
+      }
+      return null;
+    };
+
+    const getSuperscriptMask = (items, len) => {
+      const mask = new Array(len).fill(false);
+      for (const seg of items) {
+        if (seg.kind !== "edit" || !seg.rPr) continue;
+        const va = seg.rPr.getElementsByTagNameNS(W_NS, "vertAlign")[0];
+        const val = va && (va.getAttributeNS(W_NS, "val") || va.getAttribute("w:val"));
+        if (val === "superscript") {
+          for (let i = seg.start; i < seg.end && i < len; i++) mask[i] = true;
+        }
+      }
+      return mask;
+    };
+
+    const buildQuoteMask = (text) => {
+      const mask = new Array(text.length).fill(false);
+      const qRe = /"[^"\n]{1,400}"|“[^”\n]{1,400}”/g;
+      let qm;
+      while ((qm = qRe.exec(text)) !== null) {
+        for (let i = qm.index; i < qm.index + qm[0].length; i++) mask[i] = true;
+      }
+      return mask;
+    };
+
+    const expandCiteNumbers = (str, outSet) => {
+      const parts = str.split(/[,，]/);
+      for (const part of parts) {
+        const p = part.trim();
+        if (!p) continue;
+        const rm = p.match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+        if (rm) {
+          const a = parseInt(rm[1], 10);
+          const b = parseInt(rm[2], 10);
+          if (a >= 1 && b >= a && b - a <= 50) {
+            for (let k = a; k <= b; k++) outSet.add(k);
+          }
+        } else if (/^\d+$/.test(p)) {
+          const n = parseInt(p, 10);
+          if (n >= 1 && n <= 999) outSet.add(n);
+        }
+      }
+    };
+
+    const clsCtx = {
+      seenEnTitle: false,
+      seenZhTitle: false,
+      seenAbstract: false,
+      expectAbstractBody: false,
+      inBody: false,
+      inNotes: false
+    };
+    const zhCtx = {
+      seenZhTitle: false,
+      seenZhAbstract: false,
+      seenEnAbstract: false,
+      inBody: false,
+      inBackDecl: false,
+      inRefs: false
+    };
+
+    let inRefs = false;
+    let lastH1 = 0;
+    let lastH2 = 0;
+    let lastH3 = 0;
+    const citedRefNums = new Set();
+    const ukMap = rules.EN_UK_TO_US_MAP || {};
+    const EN_DUP_RE =
+      /\b(the|in|of|to|and|a|an|is|was|are|were|for|with|by|on|at|from|that|this|as|or|be|has|have|had|can|may|will|should)\s+\1\b/gi;
+    const ZH_DUP_RE = /(在在|的的|了了|是是|和和|与与|对对|中中|把把|被被|将将)/g;
+    const PLACEHOLDER_RE =
+      /\[insert\s+[^\]]+\]|\b(?:TBD|TODO)\b|\b0000-00\b|\bXXXX+\b|请作者提供|编辑提供（留空）|\[0000-0000-0000-0000\]/gi;
+    const EN_SKIP_TYPES = new Set(["en_author", "en_affil", "en_author_meta", "zh_subtitle"]);
+
+    paragraphs.forEach((pEl, pIdx) => {
+      const { items, rawText } = collectEditableRuns(pEl);
+      if (!rawText || !rawText.trim()) return;
+      const trimmed = rawText.trim();
+      const inTable = isInsideTableCell(pEl);
+
+      if (!inTable && /^(?:参考文献|References?)\s*[：:.。]?$/i.test(trimmed)) {
+        inRefs = true;
+      }
+
+      // 占位符/模板残留检查（含标题/作者/正文/参考文献）
+      PLACEHOLDER_RE.lastIndex = 0;
+      let phm;
+      while ((phm = PLACEHOLDER_RE.exec(rawText)) !== null) {
+        const sn = snippetAround(rawText, phm.index, phm.index + phm[0].length);
+        addIssue({
+          category: "meta",
+          stage: "galley",
+          action: "comment",
+          paraIdx: pIdx,
+          found: phm[0],
+          suggest: "替换为真实信息并删除占位符",
+          before: sn.before,
+          after: sn.after,
+          message: `清样占位符残留检查：检测到未填写占位符 “${phm[0]}”，请在定稿前据实补齐。`
+        });
+      }
+
+      if (inRefs) return;
+
+      const protMask = rules.buildProtectedMask(rawText);
+      const supMask = getSuperscriptMask(items, rawText.length);
+
+      if (edition === "en") {
+        const pType = inTable ? "body" : classifyEnParagraph(rawText, clsCtx);
+        if (pType === "en_abstract" || pType === "en_keywords") clsCtx.seenAbstract = true;
+        if (pType === "h1" || pType === "h2" || pType === "h3") clsCtx.inBody = true;
+        if (pType === "en_notes_heading") clsCtx.inNotes = true;
+        if (pType === "en_back_heading") clsCtx.inNotes = false;
+
+        // 1. 英文一级标题数字后缺句点（如 1 Introduction -> 1. Introduction）& 标题序号连续性（STR-002）
+        if (!inTable && pType === "h1") {
+          const missDot = rawText.match(/^(\s*)(\d+)(\s+[A-Z])/);
+          if (missDot) {
+            const s = missDot[1].length;
+            const e = s + missDot[2].length;
+            const sn = snippetAround(rawText, s, e + 1);
+            addIssue({
+              category: "punct",
+              stage: "galley",
+              action: "revise",
+              paraIdx: pIdx,
+              start: s,
+              end: e,
+              found: missDot[2],
+              suggest: `${missDot[2]}.`,
+              before: sn.before,
+              after: sn.after,
+              message: `清样标题编号规范：英文一级标题数字后须加半角句点（如 ${missDot[2]}. Introduction）。`
+            });
+          }
+          const h1m = trimmed.match(/^(\d+)\.?\s+/);
+          if (h1m) {
+            const n = parseInt(h1m[1], 10);
+            if (lastH1 > 0 && n !== lastH1 + 1) {
+              addIssue({
+                category: "meta",
+                stage: "galley",
+                action: "comment",
+                paraIdx: pIdx,
+                found: trimmed.slice(0, 40),
+                suggest: `应为 ${lastH1 + 1}.`,
+                before: "",
+                after: "",
+                message: `清样标题序号检查：一级标题编号不连续（上一章为 ${lastH1}，本章为 ${n}），请核对。`
+              });
+            }
+            lastH1 = n;
+            lastH2 = 0;
+            lastH3 = 0;
+          }
+        } else if (!inTable && pType === "h2") {
+          const h2m = trimmed.match(/^(\d+)\.(\d+)\s+/);
+          if (h2m) {
+            const maj = parseInt(h2m[1], 10);
+            const min = parseInt(h2m[2], 10);
+            if ((lastH1 > 0 && maj !== lastH1) || (lastH2 > 0 && min !== lastH2 + 1)) {
+              addIssue({
+                category: "meta",
+                stage: "galley",
+                action: "comment",
+                paraIdx: pIdx,
+                found: trimmed.slice(0, 40),
+                suggest: `核对章节号（预期 ${lastH1 || maj}.${lastH2 + 1}）`,
+                before: "",
+                after: "",
+                message: `清样标题序号检查：二级标题编号异常（当前 ${maj}.${min}，上一级为 ${lastH1}、上一节为 ${lastH2}），请核对。`
+              });
+            }
+            lastH2 = min;
+            lastH3 = 0;
+          }
+        } else if (!inTable && pType === "h3") {
+          const h3m = trimmed.match(/^(\d+)\.(\d+)\.(\d+)\s+/);
+          if (h3m) {
+            const maj = parseInt(h3m[1], 10);
+            const min = parseInt(h3m[2], 10);
+            const sub = parseInt(h3m[3], 10);
+            if ((lastH1 > 0 && maj !== lastH1) || (lastH2 > 0 && min !== lastH2) || (lastH3 > 0 && sub !== lastH3 + 1)) {
+              addIssue({
+                category: "meta",
+                stage: "galley",
+                action: "comment",
+                paraIdx: pIdx,
+                found: trimmed.slice(0, 40),
+                suggest: `核对三级标题编号`,
+                before: "",
+                after: "",
+                message: `清样标题序号检查：三级标题编号不连续（当前 ${maj}.${min}.${sub}），请核对。`
+              });
+            }
+            lastH3 = sub;
+          }
+        }
+
+        // 收集正文引用序号（仅在进入正文或 Abstract 之后，排除作者角标）
+        if (clsCtx.inBody || pType === "body" || pType === "en_note_item") {
+          if (!EN_SKIP_TYPES.has(pType)) {
+            const brRe = /\[\s*(\d+(?:\s*[,，\-–—]\s*\d+)*)\s*\]/g;
+            let brm;
+            while ((brm = brRe.exec(rawText)) !== null) {
+              if (!protMask[brm.index]) expandCiteNumbers(brm[1], citedRefNums);
+            }
+            // 连续上标 run（如 "4" + ",5,7" + "–17"）
+            let supBuf = "";
+            for (const seg of items) {
+              const va = seg.kind === "edit" && seg.rPr ? seg.rPr.getElementsByTagNameNS(W_NS, "vertAlign")[0] : null;
+              const isSup = va && (va.getAttributeNS(W_NS, "val") || va.getAttribute("w:val")) === "superscript";
+              if (isSup) {
+                supBuf += seg.text;
+              } else {
+                const sb = supBuf.trim();
+                if (sb && /^\d+(?:\s*[,，\-–—]\s*\d+)*$/.test(sb)) expandCiteNumbers(sb, citedRefNums);
+                supBuf = "";
+              }
+            }
+            const sbEnd = supBuf.trim();
+            if (sbEnd && /^\d+(?:\s*[,，\-–—]\s*\d+)*$/.test(sbEnd)) expandCiteNumbers(sbEnd, citedRefNums);
+          }
+        }
+
+        if (EN_SKIP_TYPES.has(pType)) return;
+
+        // 2. 英文重复词（the the / in in 等）
+        EN_DUP_RE.lastIndex = 0;
+        let dm;
+        while ((dm = EN_DUP_RE.exec(rawText)) !== null) {
+          if (protMask[dm.index] || supMask[dm.index]) continue;
+          const sn = snippetAround(rawText, dm.index, dm.index + dm[0].length);
+          const firstWord = rawText.slice(dm.index, dm.index + dm[1].length);
+          addIssue({
+            category: "term",
+            stage: "galley",
+            action: "revise",
+            paraIdx: pIdx,
+            start: dm.index,
+            end: dm.index + dm[0].length,
+            found: dm[0],
+            suggest: firstWord,
+            before: sn.before,
+            after: sn.after,
+            message: `清样文字检查：检测到连续重复单词 “${dm[0]}”，建议删去重复项。`
+          });
+        }
+
+        // 3. 英文标点与空格卫生（双空格 / 标点前多余空格 / 逗号分号后缺空格）
+        if (!inTable) {
+          const leadLen = rawText.length - rawText.replace(/^ +/, "").length;
+          const dblSpRe = / {2,}/g;
+          dblSpRe.lastIndex = leadLen;
+          let dsm;
+          while ((dsm = dblSpRe.exec(rawText)) !== null) {
+            if (protMask[dsm.index] || supMask[dsm.index]) continue;
+            const sn = snippetAround(rawText, dsm.index, dsm.index + dsm[0].length);
+            addIssue({
+              category: "punct",
+              stage: "galley",
+              action: "revise",
+              paraIdx: pIdx,
+              start: dsm.index,
+              end: dsm.index + dsm[0].length,
+              found: dsm[0],
+              suggest: " ",
+              before: sn.before,
+              after: sn.after,
+              message: "清样排版空格检查：检测到连续多个半角空格，统一为单个空格。"
+            });
+          }
+        }
+        const spBeforePunctRe = /([^\s\n])( +)([,;:.?!])/g;
+        let sbm;
+        while ((sbm = spBeforePunctRe.exec(rawText)) !== null) {
+          const spStart = sbm.index + 1;
+          const spEnd = spStart + sbm[2].length;
+          const pChar = sbm[3];
+          const nextCh = spEnd + 1 < rawText.length ? rawText[spEnd + 1] : "";
+          if (protMask[spStart] || supMask[spStart] || supMask[spEnd]) continue;
+          if (pChar === "." && (nextCh === "." || /\d/.test(nextCh))) continue;
+          const sn = snippetAround(rawText, sbm.index, spEnd + 1);
+          addIssue({
+            category: "punct",
+            stage: "galley",
+            action: "revise",
+            paraIdx: pIdx,
+            start: spStart,
+            end: spEnd,
+            found: sbm[2],
+            suggest: "",
+            before: sn.before,
+            after: sn.after,
+            message: `清样标点间距检查：标点 “${pChar}” 前不应有多余空格。`
+          });
+        }
+        const noSpAfterPunctRe = /([A-Za-z]{2,})([,;])([A-Za-z]{2,})/g;
+        let nsm;
+        while ((nsm = noSpAfterPunctRe.exec(rawText)) !== null) {
+          const pPos = nsm.index + nsm[1].length;
+          if (protMask[pPos] || supMask[pPos]) continue;
+          const sn = snippetAround(rawText, nsm.index, nsm.index + nsm[0].length);
+          addIssue({
+            category: "punct",
+            stage: "galley",
+            action: "revise",
+            paraIdx: pIdx,
+            start: pPos,
+            end: pPos + 1,
+            found: nsm[2],
+            suggest: `${nsm[2]} `,
+            before: sn.before,
+            after: sn.after,
+            message: `清样标点间距检查：英文标点 “${nsm[2]}” 后缺少 1 个半角空格。`
+          });
+        }
+
+        // 4. 英式 → 美式英语拼写统一（跳过直接引语与机构专名）
+        if (Object.keys(ukMap).length > 0) {
+          const quoteMask = buildQuoteMask(rawText);
+          const wordRe = /\b([A-Za-z]{4,})\b/g;
+          let wm;
+          while ((wm = wordRe.exec(rawText)) !== null) {
+            const s = wm.index;
+            const e = s + wm[0].length;
+            if (protMask[s] || supMask[s] || quoteMask[s]) continue;
+            const w = wm[1];
+            const low = w.toLowerCase();
+            if (!Object.prototype.hasOwnProperty.call(ukMap, low)) continue;
+            if ((low === "centre" || low === "centres") && /^[A-Z]/.test(w)) {
+              const beforeTxt = rawText.slice(Math.max(0, s - 24), s);
+              if (/[A-Z][a-z]+\s+$/.test(beforeTxt)) continue;
+            }
+            const baseUs = ukMap[low];
+            let usWord = baseUs;
+            if (w === w.toUpperCase()) usWord = baseUs.toUpperCase();
+            else if (w[0] === w[0].toUpperCase()) usWord = baseUs.charAt(0).toUpperCase() + baseUs.slice(1);
+            if (usWord === w) continue;
+            const sn = snippetAround(rawText, s, e);
+            addIssue({
+              category: "term",
+              stage: "galley",
+              action: "revise",
+              paraIdx: pIdx,
+              start: s,
+              end: e,
+              found: w,
+              suggest: usWord,
+              before: sn.before,
+              after: sn.after,
+              message: `清样美式英语统一（CMC 采用美式拼写）：英式拼写 “${w}” 建议统一为美式 “${usWord}”。`
+            });
+          }
+        }
+      } else {
+        // 中文版清样检查：标题序号连续性（STR-002）、重复词、引文交叉核对
+        const role = inTable ? "body" : classifyZhParagraph(rawText, zhCtx, pEl, null);
+        if (role === "zh_abstract") zhCtx.seenZhAbstract = true;
+        if (role === "en_abstract" || role === "en_keywords") zhCtx.seenEnAbstract = true;
+        if (role === "h1") {
+          zhCtx.inBody = true;
+          const hm = trimmed.match(/^([一二三四五六七八九十]+)、/);
+          if (hm) {
+            const n = parseCnNum(hm[1]);
+            if (n && lastH1 > 0 && n !== lastH1 + 1) {
+              addIssue({
+                category: "meta",
+                stage: "galley",
+                action: "comment",
+                paraIdx: pIdx,
+                found: trimmed.slice(0, 32),
+                suggest: `核对一级标题序号（上一章为 ${lastH1}）`,
+                before: "",
+                after: "",
+                message: `清样标题序号检查：中文一级标题编号不连续（上一章为第 ${lastH1} 节，当前为“${hm[1]}、”），请核对。`
+              });
+            }
+            if (n) {
+              lastH1 = n;
+              lastH2 = 0;
+            }
+          }
+        } else if (role === "h2") {
+          const hm = trimmed.match(/^（([一二三四五六七八九十]+)）/);
+          if (hm) {
+            const n = parseCnNum(hm[1]);
+            if (n && lastH2 > 0 && n !== lastH2 + 1) {
+              addIssue({
+                category: "meta",
+                stage: "galley",
+                action: "comment",
+                paraIdx: pIdx,
+                found: trimmed.slice(0, 32),
+                suggest: `核对二级标题序号（上一节为 ${lastH2}）`,
+                before: "",
+                after: "",
+                message: `清样标题序号检查：中文二级标题编号不连续（上一节为 ${lastH2}，当前为“（${hm[1]}）”），请核对。`
+              });
+            }
+            if (n) lastH2 = n;
+          }
+        }
+
+        if (zhCtx.inBody || role === "body") {
+          const brRe = /\[\s*(\d+(?:\s*[,，\-–—]\s*\d+)*)\s*\]/g;
+          let brm;
+          while ((brm = brRe.exec(rawText)) !== null) {
+            if (!protMask[brm.index]) expandCiteNumbers(brm[1], citedRefNums);
+          }
+        }
+
+        ZH_DUP_RE.lastIndex = 0;
+        let zdm;
+        while ((zdm = ZH_DUP_RE.exec(rawText)) !== null) {
+          if (protMask[zdm.index]) continue;
+          const sn = snippetAround(rawText, zdm.index, zdm.index + zdm[0].length);
+          addIssue({
+            category: "term",
+            stage: "galley",
+            action: "comment",
+            paraIdx: pIdx,
+            found: zdm[0],
+            suggest: zdm[0][0],
+            before: sn.before,
+            after: sn.after,
+            message: `清样文字检查：检测到疑似重复用字 “${zdm[0]}”，请人工确认是否需删去其一。`
+          });
+        }
+      }
+    });
+
+    // 引文编号与参考文献总数交叉核对（CITE-001，跳过自动同步编号的 Word 尾注）
+    if (refEntries.length > 0 && !hasEndnotes && citedRefNums.size > 0) {
+      const outOfRange = [...citedRefNums].filter((n) => n > refEntries.length || n < 1).sort((a, b) => a - b);
+      if (outOfRange.length) {
+        addIssue({
+          category: "ref",
+          stage: "galley",
+          action: "comment",
+          paraIdx: 0,
+          found: `引文越界：[${outOfRange.slice(0, 12).join(", ")}]`,
+          suggest: `文末参考文献共 ${refEntries.length} 条`,
+          before: "",
+          after: "",
+          message: `清样引文核对：正文引用了编号 [${outOfRange.join(", ")}]，但文末参考文献仅检测到 ${refEntries.length} 条，请核对编号对应关系。`
+        });
+      }
+      const uncited = [];
+      for (let i = 1; i <= refEntries.length; i++) {
+        if (!citedRefNums.has(i)) uncited.push(i);
+      }
+      if (uncited.length) {
+        const sample = uncited.slice(0, 15).join(", ") + (uncited.length > 15 ? " …" : "");
+        addIssue({
+          category: "ref",
+          stage: "galley",
+          action: "comment",
+          paraIdx: refEntries[0].paraIdx || 0,
+          found: `未见正文引用的文献 ${uncited.length} 条：[${sample}]`,
+          suggest: "核查正文是否漏标或删除冗余文献",
+          before: "",
+          after: "",
+          message: `清样引文核对：文末参考文献共 ${refEntries.length} 条，其中 [${sample}] 未在正文（含上标与方括号引用）中匹配到引用，请人工核对。`
+        });
+      }
+    }
+  }
+
   function scanReferencesEnglish(entries, lastBodyParaIdx, addIssue) {
     if (!entries.length) return;
     const EN_ACRONYM_SKIP = /^(?:DOI|URL|ISBN|ISSN|WHO|UNESCO|GB|ISO|TCM|FDA|NIH|CDC)$/;
@@ -2975,6 +3741,19 @@
             );
           }
         }
+      } else if (/\bChinese\.?\s*$/i.test(text)) {
+        addIssue({
+          category: "ref",
+          stage: "galley",
+          action: "comment",
+          paraIdx: targetPara,
+          locLabel,
+          found: `${locLabel} 标注 Chinese. 但缺 (中文原题)`,
+          suggest: "English title (中文原题). ... Chinese.",
+          before: text.slice(0, 44),
+          after: text.length > 44 ? "…" : "",
+          message: `英文刊非英文参考文献规范：${locLabel} 末尾标注了 “Chinese.”，但缺少括号内中文原题（规范格式：English title (中文原题). ... Chinese.），请补充。`
+        });
       }
 
       // 5. 句点前多余空格（如 (新针灸学) .）
@@ -3513,6 +4292,35 @@
     } else {
       // 英文版体检（同步扫描脚注与尾注）
       const lastTopIdx = extraText.lastBodyParaIdx !== undefined ? extraText.lastBodyParaIdx : Math.max(0, texts.length - 1);
+      // 检查标题与 Abstract 之间是否缺少作者署名行
+      const preAbsIdx = texts.findIndex((t) => /^(?:\[|【)?\s*Abstract\b/i.test(t.trim()));
+      const enTitleIdxPre = texts.findIndex((t) => /[A-Za-z]{3,}/.test(t.trim()) && t.trim().length > 0 && t.trim().length <= 320);
+      if (preAbsIdx !== -1 && enTitleIdxPre !== -1 && preAbsIdx > enTitleIdxPre) {
+        const between = texts
+          .slice(enTitleIdxPre + 1, preAbsIdx)
+          .map((t) => t.trim())
+          .filter(Boolean);
+        const hasAuthorLike = between.some(
+          (line) =>
+            /^[A-Z]{2,}\s+[A-Z]/.test(line) ||
+            /[✉*†‡]|@/.test(line) ||
+            /[\u4e00-\u9fff]/.test(line) ||
+            /(?:Department|University|Institute|Hospital|College)/i.test(line)
+        );
+        if (!hasAuthorLike) {
+          addIssue({
+            category: "meta",
+            stage: "galley",
+            action: "comment",
+            paraIdx: enTitleIdxPre,
+            found: "未检测到作者署名行",
+            suggest: "补充作者署名与单位（SURNAME Given (中文)1,✉）",
+            before: "",
+            after: "",
+            message: "清样元数据核查：标题与 Abstract 之间未检测到作者署名及单位信息，请补充完整作者行与首页脚注信息。"
+          });
+        }
+      }
       const checks = [
         [/\bAbstract\b/i, "Abstract", "未检测到 Abstract 标题。", false],
         [/\bKeywords?\b/i, "Keywords", "未检测到 Keywords 标题（请选用利于检索与传播的关键词）。", false],
@@ -3767,13 +4575,21 @@
     }
 
     const issues = [];
+    const reviseDedup = new Set();
     let nextId = 1;
     const addIssue = (item) => {
+      if (item.action === "revise" && item.start != null && item.end != null) {
+        const key = `${item.target || "body"}|${item.paraIdx}|${item.start}|${item.end}|${item.suggest}`;
+        if (reviseDedup.has(key)) return;
+        reviseDedup.add(key);
+      }
+      const stage = item.stage || (item.category === "meta" ? "layout" : "galley");
       issues.push(
         Object.assign(
           {
             id: nextId++,
-            enabled: true
+            enabled: true,
+            stage
           },
           item
         )
@@ -3781,7 +4597,18 @@
     };
 
     const rules = root.CMC_RULES;
+    const refEntries =
+      options.refs !== false
+        ? endnoteEntries.length
+          ? endnoteEntries
+          : extractBodyRefEntries(paragraphs)
+        : [];
+    const hasEndnotes = Boolean((endnotesText || "").trim());
+    const runGalley = options.galley !== false && (options.words || options.punct || options.meta);
+
+    // 阶段 1：清样全面审校（标点/用词/红线/一致性/术语拼音/引文核对/参考文献）
     let inRefs = false;
+    const labelMetaParas = [];
     paragraphs.forEach((pEl, pIdx) => {
       const text = getParagraphText(pEl);
       const trimmed = text.trim();
@@ -3793,7 +4620,7 @@
       const isRefLine = inRefs || /^\s*\[\d+\]/.test(trimmed);
 
       if (options.meta && !isInsideTableCell(pEl)) {
-        scanAndNormalizeLabels(text, pIdx, edition, addIssue);
+        labelMetaParas.push({ text, pIdx });
       }
       // 英文版及参考文献条目跳过中文全角标点检查，避免误改 [1]李霞. ...[J]. 与 (李兰)
       if (options.punct && edition === "zh" && !isRefLine) {
@@ -3815,16 +4642,23 @@
       }
     }
 
+    // 清样全面审校扫描器（标题句点与连续性/重复词/标点空格/英美拼写/引文核对/占位符）
+    if (runGalley) {
+      scanGalleyProofread(paragraphs, edition, rules, refEntries, hasEndnotes, addIssue);
+    }
+
     // 参考文献核对（中文版 GB/T 7714-2025；英文版官方 11 类格式与中文文献规则）
     if (options.refs !== false) {
-      const refEntries = endnoteEntries.length
-        ? endnoteEntries
-        : extractBodyRefEntries(paragraphs);
       if (edition === "zh") {
         scanReferencesGBT2025(refEntries, lastBodyParaIdx, addIssue);
       } else {
         scanReferencesEnglish(refEntries, lastBodyParaIdx, addIssue);
       }
+    }
+
+    // 阶段 2：终稿排版与结构元数据体检（标签规范化 / 脚注审计 / 必备结构）
+    for (const lp of labelMetaParas) {
+      scanAndNormalizeLabels(lp.text, lp.pIdx, edition, addIssue);
     }
 
     // 首页脚注审计（中文版：识别冗余/冗长作者简介）
@@ -3844,8 +4678,11 @@
           tableCount,
           paragraphCount: paragraphs.length,
           hasFootnotes: Boolean(footnotesText.trim()),
-          hasEndnotes: Boolean(endnotesText.trim())
+          hasEndnotes
         };
+
+    stats.galleyCount = issues.filter((it) => it.stage === "galley").length;
+    stats.layoutCount = issues.length - stats.galleyCount;
 
     return { zip, stats, issues };
   }
