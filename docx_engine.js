@@ -3122,12 +3122,19 @@
         const absIdx = topKids.indexOf(enAbstractPara);
         if (aIdx !== -1 && absIdx > aIdx + 1) {
           const metaNodes = [];
+          const emptyBetweenNodes = [];
           const metaLines = [];
           for (let k = aIdx + 1; k < absIdx; k++) {
             const mt = getParagraphText(topKids[k]).trim();
-            if (!mt) continue;
+            if (!mt) {
+              emptyBetweenNodes.push(topKids[k]);
+              continue;
+            }
             metaNodes.push(topKids[k]);
             metaLines.push(mt);
+          }
+          for (const enNode of emptyBetweenNodes) {
+            if (enNode.parentNode) enNode.parentNode.removeChild(enNode);
           }
           if (metaNodes.length > 0) {
             let fnDoc;
@@ -3235,7 +3242,9 @@
         }
       }
 
-      // 英文版已出版样刊 PDF：标题/作者/摘要通栏（单栏），Keywords 后插入连续分节符切换正文双栏
+      // 英文版已出版样刊 PDF：标题/作者/摘要通栏（单栏），Keywords 后通过连续分节符切换正文双栏
+      // 重要（ECMA-376 §17.6.22）：<w:type w:val="continuous"/> 必须写在“下一节”（body/sectPr，双栏正文）上，
+      // 而不是第一节（enKeywordsPara 的 pPr/sectPr）上，否则 Word 会把双栏正文默认另起新页放到第 2 页！
       if (edition === "en" && enKeywordsPara && !isInsideTableCell(enKeywordsPara)) {
         const kwPpr = getOrCreateChild(xmlDoc, enKeywordsPara, "pPr", true);
         const existingHeaderSect = wFirst(kwPpr, "sectPr");
@@ -3249,9 +3258,6 @@
         }
         if (!existingHeaderSect && !hasEarlySect) {
           const hdrSect = wEl(xmlDoc, "sectPr");
-          const tp = wEl(xmlDoc, "type");
-          tp.setAttributeNS(W_NS, "w:val", "continuous");
-          hdrSect.appendChild(tp);
           if (spec.pgSz) {
             const pgSz = wEl(xmlDoc, "pgSz");
             pgSz.setAttributeNS(W_NS, "w:w", String(spec.pgSz.w));
@@ -3272,6 +3278,14 @@
           sortChildrenByOrder(hdrSect, SECTPR_ORDER);
           kwPpr.appendChild(hdrSect);
           sortChildrenByOrder(kwPpr, PPR_ORDER);
+
+          // 在第二节（正文双栏 body/sectPr）上显式标记 continuous，使 1. Introduction 紧接 Keywords 排在第一页
+          const bodySect = wFirst(body, "sectPr");
+          if (bodySect) {
+            const bType = getOrCreateChild(xmlDoc, bodySect, "type", false);
+            bType.setAttributeNS(W_NS, "w:val", "continuous");
+            sortChildrenByOrder(bodySect, SECTPR_ORDER);
+          }
         }
       }
     }
