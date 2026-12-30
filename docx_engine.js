@@ -628,10 +628,6 @@
       const m = text.match(rule.detect);
       if (!m) continue;
       const prefix = m[1];
-      // 防止误匹配正文里的普通句子（如“摘要写作要注意……”“Keywords are chosen...”）
-      if (rule.name === "zh_abstract" && prefix.trim().length === 2 && text.trim().length < 20) {
-        // 单独成行的“摘要”也算，需要改成“摘要：”
-      }
       if (!rule.isStandard(prefix)) {
         const after = text.slice(prefix.length, prefix.length + 18);
         addIssue({
@@ -648,6 +644,97 @@
         });
       }
       break;
+    }
+
+    if (edition === "zh") {
+      const s = text.trim();
+      // 1. 中文刊不要“引言 / 前言 / 导言”标题 → 直接修订删除
+      if (/^(?:[一二三四五六七八九十\d]+[、.．\s]*)?(?:引言|前言|导言|绪论)\s*$/.test(s)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: text.length,
+          found: text,
+          suggest: "",
+          before: "",
+          after: "",
+          message: "《中医药文化》中文刊不用“引言”标题：将用修订模式删除该标题，并确保引言正文与上方英文摘要/关键词之间空出一行。"
+        });
+        return;
+      }
+      // 2. 中文刊不要“结语 / 结论 / 结束语”标题 → 直接修订删除
+      if (/^(?:[一二三四五六七八九十\d]+[、.．\s]*)?(?:结语|结论|结束语)\s*$/.test(s)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: 0,
+          end: text.length,
+          found: text,
+          suggest: "",
+          before: "",
+          after: "",
+          message: "《中医药文化》中文刊结语不用拟标题：将用修订模式删除该标题，并确保结语正文与上文之间空出一行。"
+        });
+        return;
+      }
+      // 3. 中文关键词内部用逗号/顿号/英文分号分隔或末尾带标点 → 自动修订为全角分号“；”且去末尾标点
+      const kwMatch = text.match(/^(\s*(?:\[|【)?\s*关\s*键\s*词\s*(?:\]|】)?\s*[：:.;,、]?\s*)(.+)$/);
+      if (kwMatch && text.length <= 200) {
+        const kwBody = kwMatch[2];
+        const normalized = kwBody
+          .replace(/[，,、;]+/g, "；")
+          .replace(/\s*；\s*/g, "；")
+          .replace(/[。；;，,、.]+$/g, "");
+        if (normalized !== kwBody) {
+          addIssue({
+            category: "meta",
+            action: "revise",
+            paraIdx: pIdx,
+            start: kwMatch[1].length,
+            end: text.length,
+            found: kwBody,
+            suggest: normalized,
+            before: kwMatch[1],
+            after: "",
+            message: "中文关键词间应使用全角分号“；”分隔，且末尾不加标点。"
+          });
+        }
+      }
+      // 4. 表题/图题编号后误用冒号/句点 → 规范为空格（如“表1：” → “表1 ”）
+      const capMatch = text.match(/^((?:表|图)\s*\d+)(\s*[：:.．、]\s*)/);
+      if (capMatch && text.length <= 100) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: capMatch[1].length,
+          end: capMatch[1].length + capMatch[2].length,
+          found: capMatch[2],
+          suggest: "　",
+          before: capMatch[1],
+          after: text.slice(capMatch[0].length, capMatch[0].length + 14),
+          message: "表题/图题编号与名称之间不加冒号或句点，已规范为全角空格。"
+        });
+      }
+      // 5. 一级标题中文编号后误用点号或多余空格（如“一. ”→“一、”）
+      const h1Match = text.match(/^([一二三四五六七八九十]+)([.．]\s*)/);
+      if (h1Match && text.length <= 60) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: h1Match[1].length,
+          end: h1Match[0].length,
+          found: h1Match[2],
+          suggest: "、",
+          before: h1Match[1],
+          after: text.slice(h1Match[0].length, h1Match[0].length + 16),
+          message: "中文一级标题汉字数字后应使用顿号“、”。"
+        });
+      }
     }
   }
 
@@ -1316,11 +1403,52 @@
           appendRunText(xmlDoc, pEl, fullText.slice(pos, it.start), rPrTemplate);
         }
         appendDel(xmlDoc, pEl, it.found, revId++, author, dateIso, rPrTemplate);
-        appendIns(xmlDoc, pEl, it.suggest, revId++, author, dateIso, rPrTemplate);
+        if (it.suggest) {
+          appendIns(xmlDoc, pEl, it.suggest, revId++, author, dateIso, rPrTemplate);
+        }
         pos = it.end;
       }
       if (pos < fullText.length) {
         appendRunText(xmlDoc, pEl, fullText.slice(pos), rPrTemplate);
+      }
+    }
+
+    // 2.5 中文刊：确保英文摘要/关键词与下方引言正文之间空出一行（若原本没有空行则补一个空段落）
+    if (options.format && edition === "zh") {
+      let lastEnMetaIdx = -1;
+      for (let i = 0; i < paragraphs.length; i++) {
+        const t = getParagraphText(paragraphs[i]).trim();
+        if (/^(?:\[|【)?\s*(?:Abstract|Keywords?)\s*(?:\]|】)?/i.test(t)) {
+          lastEnMetaIdx = i;
+        } else if (lastEnMetaIdx !== -1 && t.length > 0) {
+          // 如果下一非空段刚好是被删掉的“引言”标题，往后再看一段
+          const isDeletedIntro = active.some(
+            (it) => it.paraIdx === i && it.suggest === "" && /引言|前言|导言|绪论/.test(it.found)
+          );
+          if (isDeletedIntro) {
+            // 原标题行本身被修订删除，接受修订后保留该空行即可；无需额外插空段
+            break;
+          }
+          // 检查 lastEnMetaIdx 和当前非空段之间是否已有空段
+          let hasBlankBetween = false;
+          for (let j = lastEnMetaIdx + 1; j < i; j++) {
+            if (getParagraphText(paragraphs[j]).trim() === "") {
+              hasBlankBetween = true;
+              break;
+            }
+          }
+          if (!hasBlankBetween && paragraphs[i].parentNode) {
+            const blankP = wEl(xmlDoc, "p");
+            const bpPr = wEl(xmlDoc, "pPr");
+            const bSp = wEl(xmlDoc, "spacing");
+            bSp.setAttributeNS(W_NS, "w:line", String(spec.bodyLineSpacing));
+            bSp.setAttributeNS(W_NS, "w:lineRule", "auto");
+            bpPr.appendChild(bSp);
+            blankP.appendChild(bpPr);
+            paragraphs[i].parentNode.insertBefore(blankP, paragraphs[i]);
+          }
+          break;
+        }
       }
     }
 
