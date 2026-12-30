@@ -927,6 +927,63 @@
           });
         }
       }
+      // 12. 文献标志码 -> 文献标识码（按投稿模板）
+      if (/文献标志码/.test(text)) {
+        const idx = text.indexOf("文献标志码");
+        addIssue({
+          category: "meta",
+          action: "revise",
+          paraIdx: pIdx,
+          start: idx,
+          end: idx + 5,
+          found: "文献标志码",
+          suggest: "文献标识码",
+          before: text.slice(Math.max(0, idx - 8), idx),
+          after: text.slice(idx + 5, idx + 15),
+          message: "投稿模板统一写作“文献标识码”（出版样刊偶用“文献标志码”）。"
+        });
+      }
+      // 13. 中文刊英文摘要/关键词内含《书名》时提醒格式：拼音（《中文》 英文）
+      if (/^(?:\[|【)?\s*(?:Abstract|Keywords?)\s*(?:\]|】)?/i.test(s) && /《[^》]+》/.test(s)) {
+        addIssue({
+          category: "term",
+          action: "comment",
+          paraIdx: pIdx,
+          found: (s.match(/《[^》]+》/) || [""])[0],
+          suggest: "拼音（《中文》 英文）",
+          before: "",
+          after: "",
+          message: "模板要求英文摘要/关键词中的书名格式为：拼音（《中文》 英文），如 Huang Di Nei Jing（《黄帝内经》 The Yellow Emperor’s Inner Classic）；中药材格式为：拼音（中文名 拉丁名）。"
+        });
+      }
+      // 14. 中文刊英文题目实词首字母大写（仅针对不含中文且长度合理的行，排除 Abstract/Keywords/单位行）
+      if (
+        pIdx > 0 &&
+        pIdx <= 20 &&
+        /^[A-Za-z]/.test(s) &&
+        !/[\u4e00-\u9fff]/.test(s) &&
+        !/^(?:Abstract|Keywords?|DOI|ORCID|http)/i.test(s) &&
+        !/(?:University|College|School|Department|Institute|Hospital|China|USA)\b/i.test(s) &&
+        s.length >= 15 &&
+        s.length <= 220 &&
+        !/[.。]$/.test(s)
+      ) {
+        const tc = toEnTitleCase(s);
+        if (tc !== s) {
+          addIssue({
+            category: "meta",
+            action: "revise",
+            paraIdx: pIdx,
+            start: text.indexOf(s),
+            end: text.indexOf(s) + s.length,
+            found: s,
+            suggest: tc,
+            before: "",
+            after: "",
+            message: "《中医药文化》模板要求英文题目所有实词首字母大写。"
+          });
+        }
+      }
       return;
     }
 
@@ -2161,6 +2218,56 @@
           }
           break;
         }
+      }
+
+      // 2.7 中文刊：若缺少“作者贡献度声明”或“生成式人工智能使用说明”，自动补入官方标准填空模板
+      const allBodyText = latestParas.map((p) => getParagraphText(p)).join("\n");
+      const refHeadingP = latestParas.find((p) => /^参考文献\s*[：:.。]?$/.test(getParagraphText(p).trim()));
+      const sectPr = wFirst(body, "sectPr");
+      const insertBeforeNode = refHeadingP || sectPr || null;
+
+      function makeTemplatePara(text, bold) {
+        const p = wEl(xmlDoc, "p");
+        const pPr = wEl(xmlDoc, "pPr");
+        const sp = wEl(xmlDoc, "spacing");
+        sp.setAttributeNS(W_NS, "w:line", String(spec.bodyLineSpacing));
+        sp.setAttributeNS(W_NS, "w:lineRule", "auto");
+        pPr.appendChild(sp);
+        sortChildrenByOrder(pPr, PPR_ORDER);
+        p.appendChild(pPr);
+        const r = wEl(xmlDoc, "r");
+        const rPr = wEl(xmlDoc, "rPr");
+        setRunStyle(xmlDoc, rPr, {
+          asciiFont: "Times New Roman",
+          eastAsiaFont: bold ? "SimHei" : "SimSun",
+          sizePt: 12,
+          bold: Boolean(bold)
+        });
+        r.appendChild(rPr);
+        const t = wEl(xmlDoc, "t");
+        t.setAttributeNS(XML_NS, "xml:space", "preserve");
+        t.textContent = text;
+        r.appendChild(t);
+        p.appendChild(r);
+        return p;
+      }
+
+      if (!/作者贡献/.test(allBodyText)) {
+        const nodes = [
+          makeTemplatePara("作者贡献度声明", true),
+          makeTemplatePara("作者1：", false),
+          makeTemplatePara("作者2：", false),
+          makeTemplatePara("通信作者：", false)
+        ];
+        for (const n of nodes) body.insertBefore(n, insertBeforeNode);
+      }
+      if (!/生成式人工智能|GenAI/i.test(allBodyText)) {
+        const nodes = [
+          makeTemplatePara("生成式人工智能使用说明（请根据实际情况，按照以下模版填写）", true),
+          makeTemplatePara("1.未使用任何GenAI工具。", false),
+          makeTemplatePara("2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。", false)
+        ];
+        for (const n of nodes) body.insertBefore(n, insertBeforeNode);
       }
     }
 
