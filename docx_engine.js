@@ -332,14 +332,19 @@
     }
     if (opts.firstLineChars !== undefined) {
       const ind = getOrCreateChild(xmlDoc, pPr, "ind", false);
+      ind.removeAttributeNS(W_NS, "hanging");
+      ind.removeAttribute("w:hanging");
+      ind.removeAttributeNS(W_NS, "hangingChars");
+      ind.removeAttribute("w:hangingChars");
       if (opts.firstLineChars === 0) {
         ind.removeAttributeNS(W_NS, "firstLineChars");
         ind.removeAttribute("w:firstLineChars");
         ind.setAttributeNS(W_NS, "w:firstLine", "0");
       } else {
-        ind.removeAttributeNS(W_NS, "firstLine");
-        ind.removeAttribute("w:firstLine");
+        const pt = typeof opts.sizePt === "number" ? opts.sizePt : 10.5;
+        const twips = opts.firstLineTwips || Math.round((opts.firstLineChars / 100) * pt * 20);
         ind.setAttributeNS(W_NS, "w:firstLineChars", String(opts.firstLineChars));
+        ind.setAttributeNS(W_NS, "w:firstLine", String(twips));
       }
     }
     sortChildrenByOrder(pPr, PPR_ORDER);
@@ -2294,18 +2299,241 @@
     }
   }
 
+  function computeMinimalDiffSpan(oldText, newText) {
+    const a = String(oldText || "");
+    const b = String(newText || "");
+    if (a === b) return null;
+    let prefix = 0;
+    const minLen = Math.min(a.length, b.length);
+    while (prefix < minLen && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++;
+    let suffix = 0;
+    while (
+      suffix < minLen - prefix &&
+      a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)
+    ) {
+      suffix++;
+    }
+    const endA = a.length - suffix;
+    const endB = b.length - suffix;
+    // Word Track Changes 需要非空删除区间或非空插入区间；纯插入时锚定前一个字符（若在段首则锚定后一个字符）
+    if (prefix === endA) {
+      if (prefix > 0) {
+        return {
+          start: prefix - 1,
+          end: prefix,
+          found: a.slice(prefix - 1, prefix),
+          suggest: a.slice(prefix - 1, prefix) + b.slice(prefix, endB)
+        };
+      }
+      if (a.length > 0) {
+        return {
+          start: 0,
+          end: 1,
+          found: a.slice(0, 1),
+          suggest: b.slice(prefix, endB) + a.slice(0, 1)
+        };
+      }
+      return null;
+    }
+    return {
+      start: prefix,
+      end: endA,
+      found: a.slice(prefix, endA),
+      suggest: b.slice(prefix, endB)
+    };
+  }
+
+  function buildPreviewData(body, paragraphs, fnEntries, endnoteEntries, edition, numberingMap) {
+    const pIndexMap = new Map();
+    paragraphs.forEach((p, idx) => pIndexMap.set(p, idx));
+    const blocks = [];
+    const zhCtx = {
+      seenZhTitle: false,
+      seenZhAbstract: false,
+      seenEnAbstract: false,
+      inBody: false,
+      inBackDecl: false,
+      inRefs: false
+    };
+    const enCtx = {
+      seenEnTitle: false,
+      seenZhTitle: false,
+      seenAbstract: false,
+      inBody: false,
+      inRefs: false
+    };
+    const allTopTexts = [];
+
+    for (let i = 0; i < body.childNodes.length; i++) {
+      const n = body.childNodes[i];
+      if (!n || n.nodeType !== 1 || n.namespaceURI !== W_NS) continue;
+      if (n.localName === "tbl") {
+        const rows = [];
+        const trs = wChildren(n, "tr");
+        for (const tr of trs) {
+          const cells = [];
+          const tcs = wChildren(tr, "tc");
+          for (const tc of tcs) {
+            const tcPs = wChildren(tc, "p");
+            cells.push(tcPs.map((tp) => getParagraphText(tp).trim()).join(" "));
+          }
+          rows.push(cells);
+        }
+        if (rows.length) blocks.push({ type: "tbl", rows });
+        continue;
+      }
+      if (n.localName !== "p") continue;
+      const pIdx = pIndexMap.get(n);
+      if (pIdx === undefined) continue;
+      const rawText = getParagraphText(n);
+      const trimmed = rawText.trim();
+      const hasImg =
+        n.getElementsByTagNameNS(W_NS, "drawing").length > 0 ||
+        n.getElementsByTagNameNS(W_NS, "pict").length > 0;
+      if (!trimmed && !hasImg) continue;
+      allTopTexts.push(trimmed);
+
+      let role = "body";
+      if (edition === "zh") {
+        if (!trimmed && hasImg) {
+          role = "image";
+        } else {
+          role = classifyZhParagraph(trimmed, zhCtx, n, numberingMap);
+          if (role === "zh_abstract") zhCtx.seenZhAbstract = true;
+          if (role === "en_abstract" || role === "en_keywords") {
+            zhCtx.seenEnAbstract = true;
+            zhCtx.inBackDecl = false;
+            zhCtx.inRefs = false;
+          }
+          if (role === "h1") {
+            zhCtx.inBody = true;
+            zhCtx.inBackDecl = false;
+          }
+          if (role === "back_heading" && /^参考文献/.test(trimmed)) {
+            zhCtx.inRefs = true;
+            zhCtx.inBackDecl = false;
+          } else if (role === "back_heading" && /(?:作者贡献|生成式人工智能|GenAI)/i.test(trimmed)) {
+            zhCtx.inBackDecl = true;
+            zhCtx.inRefs = false;
+          } else if (role === "back_heading") {
+            zhCtx.inRefs = false;
+            zhCtx.inBackDecl = false;
+          }
+          if (role === "body") {
+            if (zhCtx.inRefs) role = "ref_item";
+            else if (zhCtx.inBackDecl) role = "back_decl_body";
+          }
+        }
+      } else {
+        if (!trimmed && hasImg) {
+          role = "image";
+        } else {
+          role = classifyEnParagraph(trimmed, enCtx);
+          if (role === "en_abstract" || role === "en_keywords") enCtx.seenAbstract = true;
+          if (role === "h1") enCtx.inBody = true;
+          if (role === "en_back_heading" && /^References?/i.test(trimmed)) {
+            enCtx.inRefs = true;
+          } else if (role === "en_back_heading") {
+            enCtx.inRefs = false;
+          }
+          if (role === "body" && enCtx.inRefs) role = "ref_item";
+        }
+      }
+      const { rawText: editableText } = collectEditableRuns(n);
+      blocks.push({
+        type: "p",
+        key: `body:${pIdx}`,
+        paraIdx: pIdx,
+        role,
+        text: rawText,
+        editableText,
+        hasImg
+      });
+    }
+
+    const joined = allTopTexts.join("\n");
+    const autoInsert = [];
+    if (edition === "zh") {
+      if (!/作者贡献/.test(joined)) {
+        autoInsert.push(
+          { key: "auto:contrib:0", role: "back_heading", text: "作者贡献度声明" },
+          { key: "auto:contrib:1", role: "back_decl_body", text: "作者1：" },
+          { key: "auto:contrib:2", role: "back_decl_body", text: "作者2：" },
+          { key: "auto:contrib:3", role: "back_decl_body", text: "通信作者：" }
+        );
+      }
+      if (!/生成式人工智能|GenAI/i.test(joined)) {
+        autoInsert.push(
+          { key: "auto:genai:0", role: "back_heading", text: "生成式人工智能使用说明（请根据实际情况，按照以下模版填写）" },
+          { key: "auto:genai:1", role: "back_decl_body", text: "1.未使用任何GenAI工具。" },
+          {
+            key: "auto:genai:2",
+            role: "back_decl_body",
+            text: "2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。"
+          }
+        );
+      }
+    } else {
+      const enDefs = [
+        [/\bFunding\b/i, "Funding", "This study was financed by the grants from XXX (No.XXXXX)"],
+        [
+          /Ethical\s+approval/i,
+          "Ethical approval",
+          "This study does not contain any studies with human or animal subjects performed by any of the authors."
+        ],
+        [
+          /Author\s+Contributions?/i,
+          "Author Contributions",
+          "XXX drafted and revised the manuscript, XXX participated in data analysis, participated in research design"
+        ],
+        [
+          /Conflicts?\s+of\s+interest/i,
+          "Conflicts of interest",
+          "The author(s) declare(s) no financial or other conflicts of interest."
+        ]
+      ];
+      for (const [re, h, b] of enDefs) {
+        if (!re.test(joined)) {
+          const slug = h.replace(/\s+/g, "_");
+          autoInsert.push(
+            { key: `auto:en:${slug}:h`, role: "en_back_heading", text: h },
+            { key: `auto:en:${slug}:b`, role: "back_decl_body", text: b }
+          );
+        }
+      }
+    }
+
+    const footnotes = (fnEntries || []).map((e) => ({
+      key: `fn:${e.id}:${e.pIdxInFn}`,
+      id: e.id,
+      pIdxInFn: e.pIdxInFn,
+      text: e.text
+    }));
+    const endnotes = (endnoteEntries || []).map((e) => ({
+      key: `en:${e.endnoteId || e.id}:${e.endnoteParaIdx || 0}`,
+      id: e.endnoteId || e.id,
+      endnoteParaIdx: e.endnoteParaIdx || 0,
+      seq: e.seq,
+      text: e.text,
+      rawText: e.rawText
+    }));
+
+    return { blocks, footnotes, endnotes, autoInsert };
+  }
+
   async function analyzeDocx(arrayBuffer, edition, options) {
     const zip = await JSZip.loadAsync(arrayBuffer);
     const docEntry = zip.file("word/document.xml");
     if (!docEntry) {
       throw new Error("未找到 word/document.xml，请确认这是有效的 .docx 文件。");
     }
-    const [xmlStr, footnotesText, endnotesText, endnoteEntries, fnEntries] = await Promise.all([
+    const [xmlStr, footnotesText, endnotesText, endnoteEntries, fnEntries, numberingMap] = await Promise.all([
       docEntry.async("string"),
       extractXmlText(zip, "word/footnotes.xml"),
       extractXmlText(zip, "word/endnotes.xml"),
       extractEndnoteEntries(zip),
-      extractFootnoteEntries(zip)
+      extractFootnoteEntries(zip),
+      parseNumberingMap(zip)
     ]);
     const xmlDoc = parseXml(xmlStr);
     const body = wFirst(xmlDoc.documentElement, "body");
@@ -2392,7 +2620,9 @@
           hasEndnotes: Boolean(endnotesText.trim())
         };
 
-    return { zip, stats, issues };
+    const preview = buildPreviewData(body, paragraphs, fnEntries, endnoteEntries, edition, numberingMap);
+
+    return { zip, stats, issues, preview };
   }
 
   function appendRunText(xmlDoc, parent, text, rPrTemplate) {
@@ -2461,7 +2691,8 @@
     pEl.appendChild(refRun);
   }
 
-  async function buildRevisedDocx(arrayBuffer, edition, issues, options) {
+  async function buildRevisedDocx(arrayBuffer, edition, issues, options, manualEdits) {
+    const edits = manualEdits && typeof manualEdits === "object" ? manualEdits : {};
     const zip = await JSZip.loadAsync(arrayBuffer);
     const numberingMap = await parseNumberingMap(zip);
     const xmlStr = await zip.file("word/document.xml").async("string");
@@ -2615,11 +2846,11 @@
               break;
             case "h2":
               runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: spec.h2EastAsia, sizePt: spec.h2SizePt, bold: false };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 200, lineSpacing: spec.bodyLineSpacing });
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 200, sizePt: spec.h2SizePt, lineSpacing: spec.bodyLineSpacing });
               break;
             case "h3":
               runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: spec.h3EastAsia, sizePt: spec.h3SizePt, bold: false };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 200, lineSpacing: spec.bodyLineSpacing });
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 200, sizePt: spec.h3SizePt, lineSpacing: spec.bodyLineSpacing });
               break;
             case "back_heading": {
               const isRefH = /^参考文献/.test(text);
@@ -2645,16 +2876,25 @@
                 runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.refSizePt };
                 setParaStyle(xmlDoc, pEl, { lineSpacing: 260, jc: "both", firstLineChars: 0 });
               } else if (zhCtx.inBackDecl) {
-                // 作者贡献度声明 与 生成式人工智能使用说明 正文字体字号严格一致（楷体 10.5 pt 常规）
+                // 作者贡献度声明 与 生成式人工智能使用说明 正文字体字号与首行缩进严格一致（楷体 10.5 pt 常规，首行缩进 2 字符）
+                const declSz = spec.backBodySizePt || 10.5;
                 runOpts = {
                   asciiFont: spec.asciiFont,
                   eastAsiaFont: spec.backBodyEastAsia || "楷体",
-                  sizePt: spec.backBodySizePt || 10.5,
+                  sizePt: declSz,
                   bold: false
                 };
-                setParaStyle(xmlDoc, pEl, { lineSpacing: spec.bodyLineSpacing, jc: "both", firstLineChars: 200 });
+                setParaStyle(xmlDoc, pEl, { lineSpacing: spec.bodyLineSpacing, jc: "both", firstLineChars: 200, sizePt: declSz });
               } else {
-                setParaStyle(xmlDoc, pEl, { lineSpacing: spec.bodyLineSpacing, jc: "both" });
+                const isOnlyImg =
+                  pEl.getElementsByTagNameNS(W_NS, "drawing").length > 0 ||
+                  pEl.getElementsByTagNameNS(W_NS, "pict").length > 0;
+                setParaStyle(xmlDoc, pEl, {
+                  lineSpacing: spec.bodyLineSpacing,
+                  jc: isOnlyImg && !text ? "center" : "both",
+                  firstLineChars: isOnlyImg && !text ? 0 : 200,
+                  sizePt: spec.bodySizePt
+                });
               }
               break;
           }
@@ -2857,7 +3097,7 @@
       }
     }
 
-    // 2. 分组应用选中的修订与批注
+    // 2. 分组应用选中的修订、手动在线编辑与批注
     const active = issues.filter((it) => it.enabled);
     const revByPara = new Map();
     const comByPara = new Map();
@@ -2873,7 +3113,27 @@
       }
     }
 
+    // 合并用户在线预览时的手动修改（body:<pIdx>）：优先级高于同段自动修订
+    const manualBodyParaSet = new Set();
+    for (const key of Object.keys(edits)) {
+      const m = key.match(/^body:(\d+)$/);
+      if (!m) continue;
+      const pIdx = Number(m[1]);
+      if (paragraphs[pIdx]) manualBodyParaSet.add(pIdx);
+    }
+
+    for (const pIdx of manualBodyParaSet) {
+      const pEl = paragraphs[pIdx];
+      const { rawText } = collectEditableRuns(pEl);
+      const nextText = edits[`body:${pIdx}`];
+      const diff = computeMinimalDiffSpan(rawText, nextText);
+      if (diff) {
+        applySpanRevisionsPreservingSpecialRuns(xmlDoc, pEl, [diff], revIdObj, author, dateIso);
+      }
+    }
+
     for (const [pIdx, list] of revByPara.entries()) {
+      if (manualBodyParaSet.has(pIdx)) continue;
       const pEl = paragraphs[pIdx];
       if (!pEl) continue;
       if (hasComplexInline(pEl)) {
@@ -3151,16 +3411,18 @@
 
       function makeTemplatePara(text, isHeading) {
         const p = wEl(xmlDoc, "p");
+        const szPt = isHeading ? (spec.backHeadingSizePt || 10.5) : (spec.backBodySizePt || 10.5);
         const runOpts = {
           asciiFont: spec.asciiFont,
           eastAsiaFont: isHeading ? (spec.backHeadingEastAsia || "黑体") : (spec.backBodyEastAsia || "楷体"),
-          sizePt: isHeading ? (spec.backHeadingSizePt || 10.5) : (spec.backBodySizePt || 10.5),
+          sizePt: szPt,
           bold: Boolean(isHeading)
         };
         setParaStyle(xmlDoc, p, {
           lineSpacing: spec.bodyLineSpacing,
           jc: isHeading ? "left" : "both",
-          firstLineChars: isHeading ? 0 : 200
+          firstLineChars: isHeading ? 0 : 200,
+          sizePt: szPt
         });
         const pPr = getOrCreateChild(xmlDoc, p, "pPr", true);
         const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
@@ -3179,20 +3441,27 @@
         return p;
       }
 
+      const pickAuto = (key, def) => (Object.prototype.hasOwnProperty.call(edits, key) ? edits[key] : def);
       if (!/作者贡献/.test(allBodyText)) {
         const nodes = [
-          makeTemplatePara("作者贡献度声明", true),
-          makeTemplatePara("作者1：", false),
-          makeTemplatePara("作者2：", false),
-          makeTemplatePara("通信作者：", false)
+          makeTemplatePara(pickAuto("auto:contrib:0", "作者贡献度声明"), true),
+          makeTemplatePara(pickAuto("auto:contrib:1", "作者1："), false),
+          makeTemplatePara(pickAuto("auto:contrib:2", "作者2："), false),
+          makeTemplatePara(pickAuto("auto:contrib:3", "通信作者："), false)
         ];
         for (const n of nodes) body.insertBefore(n, insertBeforeNode);
       }
       if (!/生成式人工智能|GenAI/i.test(allBodyText)) {
         const nodes = [
-          makeTemplatePara("生成式人工智能使用说明（请根据实际情况，按照以下模版填写）", true),
-          makeTemplatePara("1.未使用任何GenAI工具。", false),
-          makeTemplatePara("2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。", false)
+          makeTemplatePara(pickAuto("auto:genai:0", "生成式人工智能使用说明（请根据实际情况，按照以下模版填写）"), true),
+          makeTemplatePara(pickAuto("auto:genai:1", "1.未使用任何GenAI工具。"), false),
+          makeTemplatePara(
+            pickAuto(
+              "auto:genai:2",
+              "2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。"
+            ),
+            false
+          )
         ];
         for (const n of nodes) body.insertBefore(n, insertBeforeNode);
       }
@@ -3273,9 +3542,11 @@
           "The author(s) declare(s) no financial or other conflicts of interest."
         ]);
       }
+      const pickEnAuto = (key, def) => (Object.prototype.hasOwnProperty.call(edits, key) ? edits[key] : def);
       for (const [heading, line] of missingBlocks) {
-        body.insertBefore(makeEnPara(heading, true), enBefore);
-        body.insertBefore(makeEnPara(line, false), enBefore);
+        const slug = heading.replace(/\s+/g, "_");
+        body.insertBefore(makeEnPara(pickEnAuto(`auto:en:${slug}:h`, heading), true), enBefore);
+        body.insertBefore(makeEnPara(pickEnAuto(`auto:en:${slug}:b`, line), false), enBefore);
       }
     }
 
@@ -3311,7 +3582,7 @@
                 );
               }
             }
-            // 将冗余作者简介段以原生 <w:del> 修订删除（保留 footnoteRef 引用 run）
+            // 将冗余作者简介段以原生 <w:del> 修订删除（保留 footnoteRef 引用 run）；否则应用手动修改
             if (delKeySet.has(`${fid}:${pi}`)) {
               const pPr = wFirst(pEl, "pPr");
               const keptNodes = [];
@@ -3346,6 +3617,12 @@
                 for (const rd of runsToDel) {
                   appendDel(fnDoc, pEl, rd.text, revIdObj.value++, author, dateIso, rd.rPr);
                 }
+              }
+            } else if (Object.prototype.hasOwnProperty.call(edits, `fn:${fid}:${pi}`)) {
+              const { rawText: fnRaw } = collectEditableRuns(pEl);
+              const fnDiff = computeMinimalDiffSpan(fnRaw, edits[`fn:${fid}:${pi}`]);
+              if (fnDiff) {
+                applySpanRevisionsPreservingSpecialRuns(fnDoc, pEl, [fnDiff], revIdObj, author, dateIso);
               }
             }
           }
@@ -3466,9 +3743,18 @@
                 );
               }
             }
-            const list = revByEn.get(`${eid}:${pi}`);
-            if (list && list.length) {
-              applySpanRevisionsPreservingSpecialRuns(enDoc, pEl, list, revIdObj, author, dateIso);
+            const enKey = `${eid}:${pi}`;
+            if (Object.prototype.hasOwnProperty.call(edits, `en:${enKey}`)) {
+              const { rawText: enRaw } = collectEditableRuns(pEl);
+              const enDiff = computeMinimalDiffSpan(enRaw, edits[`en:${enKey}`]);
+              if (enDiff) {
+                applySpanRevisionsPreservingSpecialRuns(enDoc, pEl, [enDiff], revIdObj, author, dateIso);
+              }
+            } else {
+              const list = revByEn.get(enKey);
+              if (list && list.length) {
+                applySpanRevisionsPreservingSpecialRuns(enDoc, pEl, list, revIdObj, author, dateIso);
+              }
             }
           }
         }
