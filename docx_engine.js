@@ -10,6 +10,10 @@
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
   const COMMENTS_CONTENT_TYPE =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
+  const FOOTNOTES_REL_TYPE =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes";
+  const FOOTNOTES_CONTENT_TYPE =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
 
   function wEl(xmlDoc, localName) {
     return xmlDoc.createElementNS(W_NS, `w:${localName}`);
@@ -1910,31 +1914,242 @@
       }
     }
 
-    // 2.5 中文刊：确保英文摘要/关键词与下方引言正文之间空出一行（若原本没有空行则补一个空段落）
+    // 2.5 中文刊结构重排：
+    //   (a) 把误放在正文中后部的英文题名/作者/单位/【Abstract】/【Keywords】移回中文摘要/元数据之后、正文之前
+    //   (b) 把正文里游离的 [基金项目]/[第一作者]/[通信作者]/[作者简介] 移入真正的 Word 首页脚注 (word/footnotes.xml)
+    let movedFootnoteLines = [];
     if (options.format && edition === "zh") {
+      const topKids = () => {
+        const arr = [];
+        for (let i = 0; i < body.childNodes.length; i++) {
+          const n = body.childNodes[i];
+          if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === "p") {
+            arr.push(n);
+          }
+        }
+        return arr;
+      };
+
+      // (a) 搬移文末英文摘要块到中文摘要/元数据之后
+      const kidsA = topKids();
+      let zhMetaEndIdx = -1;
+      for (let i = 0; i < Math.min(kidsA.length, 30); i++) {
+        const t = getParagraphText(kidsA[i]).trim();
+        if (/^(?:\[|【)?\s*摘\s*要|^(?:\[|【)?\s*关\s*键\s*词|^DOI\s*[：:.]|^中图分类号\s*[：:.]/i.test(t)) {
+          zhMetaEndIdx = i;
+        }
+      }
+      const firstBodyH1Idx = kidsA.findIndex((p) =>
+        /^[一二三四五六七八九十]+、/.test(getParagraphText(p).trim())
+      );
+      const hasFrontEnAbs = kidsA
+        .slice(0, firstBodyH1Idx !== -1 ? firstBodyH1Idx : Math.min(kidsA.length, 25))
+        .some((p) => /^(?:\[|【)?\s*Abstract\s*(?:\]|】)?/i.test(getParagraphText(p).trim()));
+
+      if (zhMetaEndIdx !== -1 && !hasFrontEnAbs) {
+        const absLaterIdx = kidsA.findIndex(
+          (p, i) =>
+            i > zhMetaEndIdx &&
+            /^(?:\[|【)?\s*Abstract\s*(?:\]|】)?/i.test(getParagraphText(p).trim())
+        );
+        if (absLaterIdx !== -1) {
+          // 向上回溯最多 5 段，把紧挨着的英文标题/作者/单位一起搬走
+          let blockStart = absLaterIdx;
+          for (let k = absLaterIdx - 1; k >= Math.max(zhMetaEndIdx + 1, absLaterIdx - 5); k--) {
+            const kt = getParagraphText(kidsA[k]).trim();
+            if (!kt) {
+              continue;
+            }
+            const isEnglishLine =
+              /[A-Za-z]/.test(kt) &&
+              !/[\u4e00-\u9fff]{4,}/.test(kt) &&
+              !/^参考文献|^作者贡献|^生成式/.test(kt);
+            if (isEnglishLine) {
+              blockStart = k;
+            } else {
+              break;
+            }
+          }
+          // 向下收纳紧随其后的英文 Keywords 行
+          let blockEnd = absLaterIdx;
+          for (let k = absLaterIdx + 1; k <= Math.min(kidsA.length - 1, absLaterIdx + 2); k++) {
+            const kt = getParagraphText(kidsA[k]).trim();
+            if (/^(?:\[|【)?\s*Keywords?\s*(?:\]|】)?/i.test(kt)) {
+              blockEnd = k;
+              break;
+            }
+          }
+          const toMove = kidsA.slice(blockStart, blockEnd + 1);
+          const anchor = kidsA[zhMetaEndIdx].nextSibling;
+          for (const node of toMove) {
+            body.insertBefore(node, anchor);
+          }
+          // 若是标题处提示，加一条批注告知已自动移回首页
+          if (options.comments && kidsA[zhMetaEndIdx]) {
+            addCommentToParagraph(
+              xmlDoc,
+              kidsA[zhMetaEndIdx],
+              commentId++,
+              "已将原稿文末的英文题名/作者/单位/【Abstract】/【Keywords】自动移回中文摘要/元数据之后、正文之前。",
+              commentStore
+            );
+          }
+        }
+      }
+
+      // (b) 识别正文中游离的 [基金项目]/[第一作者]/[通信作者]/[作者简介]，移入真正的 Word 脚注
+      const kidsB = topKids();
+      const fnLineRe = /^\s*[［\[]?\s*(基金项目|第一作者|通信作者|通讯作者|作者简介)\s*[］\]]?\s*[：: ]/;
+      const fnNodes = [];
+      for (const p of kidsB) {
+        const t = getParagraphText(p).trim();
+        if (fnLineRe.test(t) && t.length <= 400) {
+          fnNodes.push(p);
+          movedFootnoteLines.push(t.replace(/^\s*[［\[]?\s*通讯作者\s*[］\]]?/, "[通信作者]"));
+        }
+      }
+      if (fnNodes.length > 0) {
+        // 找到中文标题段，把脚注角标挂到标题末尾
+        const titleP = kidsB.find((p) => getParagraphText(p).trim().length > 0 && !fnNodes.includes(p));
+        if (titleP) {
+          let fnDoc;
+          const existingFn = zip.file("word/footnotes.xml");
+          let nextFnId = 1;
+          if (existingFn) {
+            fnDoc = parseXml(await existingFn.async("string"));
+            const existingNotes = fnDoc.getElementsByTagNameNS(W_NS, "footnote");
+            for (let i = 0; i < existingNotes.length; i++) {
+              const nid = parseInt(
+                existingNotes[i].getAttributeNS(W_NS, "id") ||
+                  existingNotes[i].getAttribute("w:id") ||
+                  "0",
+                10
+              );
+              if (!Number.isNaN(nid) && nid >= nextFnId) nextFnId = nid + 1;
+            }
+          } else {
+            fnDoc = parseXml(
+              `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="${W_NS}"><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote></w:footnotes>`
+            );
+          }
+          const fn = wEl(fnDoc, "footnote");
+          fn.setAttributeNS(W_NS, "w:id", String(nextFnId));
+          for (const line of movedFootnoteLines) {
+            const p = wEl(fnDoc, "p");
+            const r = wEl(fnDoc, "r");
+            const rPr = wEl(fnDoc, "rPr");
+            setRunStyle(fnDoc, rPr, {
+              asciiFont: "Times New Roman",
+              eastAsiaFont: "SimSun",
+              sizePt: 9
+            });
+            r.appendChild(rPr);
+            const t = wEl(fnDoc, "t");
+            t.setAttributeNS(XML_NS, "xml:space", "preserve");
+            t.textContent = line;
+            r.appendChild(t);
+            p.appendChild(r);
+            fn.appendChild(p);
+          }
+          fnDoc.documentElement.appendChild(fn);
+          zip.file("word/footnotes.xml", serializeXml(fnDoc));
+
+          // 注册 [Content_Types].xml
+          const ctDoc = parseXml(await zip.file("[Content_Types].xml").async("string"));
+          const overrides = ctDoc.getElementsByTagNameNS(CT_NS, "Override");
+          let hasFnCt = false;
+          for (let i = 0; i < overrides.length; i++) {
+            if (overrides[i].getAttribute("PartName") === "/word/footnotes.xml") {
+              hasFnCt = true;
+              break;
+            }
+          }
+          if (!hasFnCt) {
+            const ov = ctDoc.createElementNS(CT_NS, "Override");
+            ov.setAttribute("PartName", "/word/footnotes.xml");
+            ov.setAttribute("ContentType", FOOTNOTES_CONTENT_TYPE);
+            ctDoc.documentElement.appendChild(ov);
+            zip.file("[Content_Types].xml", serializeXml(ctDoc));
+          }
+
+          // 注册 word/_rels/document.xml.rels
+          const relPath = "word/_rels/document.xml.rels";
+          const relDoc = parseXml(await zip.file(relPath).async("string"));
+          const rels = relDoc.getElementsByTagNameNS(REL_NS, "Relationship");
+          let hasFnRel = false;
+          const usedIds = new Set();
+          for (let i = 0; i < rels.length; i++) {
+            usedIds.add(rels[i].getAttribute("Id"));
+            if (rels[i].getAttribute("Type") === FOOTNOTES_REL_TYPE) hasFnRel = true;
+          }
+          if (!hasFnRel) {
+            let ridNum = 1;
+            while (usedIds.has(`rId${ridNum}`)) ridNum++;
+            const rel = relDoc.createElementNS(REL_NS, "Relationship");
+            rel.setAttribute("Id", `rId${ridNum}`);
+            rel.setAttribute("Type", FOOTNOTES_REL_TYPE);
+            rel.setAttribute("Target", "footnotes.xml");
+            relDoc.documentElement.appendChild(rel);
+            zip.file(relPath, serializeXml(relDoc));
+          }
+
+          // 在中文标题末尾插入上标脚注引用标记
+          const refRun = wEl(xmlDoc, "r");
+          const refRpr = wEl(xmlDoc, "rPr");
+          const va = wEl(xmlDoc, "vertAlign");
+          va.setAttributeNS(W_NS, "w:val", "superscript");
+          refRpr.appendChild(va);
+          refRun.appendChild(refRpr);
+          const fnRef = wEl(xmlDoc, "footnoteReference");
+          fnRef.setAttributeNS(W_NS, "w:id", String(nextFnId));
+          refRun.appendChild(fnRef);
+          titleP.appendChild(refRun);
+
+          // 从正文中移除已转成脚注的段落
+          for (const node of fnNodes) {
+            if (node.parentNode) node.parentNode.removeChild(node);
+          }
+
+          if (options.comments) {
+            addCommentToParagraph(
+              xmlDoc,
+              titleP,
+              commentId++,
+              `已将正文中的 ${fnNodes.length} 条基金/作者信息自动移入首页真正的 Word 脚注（word/footnotes.xml）。`,
+              commentStore
+            );
+          }
+        }
+      }
+    }
+
+    // 2.6 中文刊：确保英文摘要/关键词与下方引言正文之间空出一行（若原本没有空行则补一个空段落）
+    if (options.format && edition === "zh") {
+      const latestParas = [];
+      for (let i = 0; i < body.childNodes.length; i++) {
+        const n = body.childNodes[i];
+        if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === "p") {
+          latestParas.push(n);
+        }
+      }
       let lastEnMetaIdx = -1;
-      for (let i = 0; i < paragraphs.length; i++) {
-        const t = getParagraphText(paragraphs[i]).trim();
+      for (let i = 0; i < latestParas.length; i++) {
+        const t = getParagraphText(latestParas[i]).trim();
         if (/^(?:\[|【)?\s*(?:Abstract|Keywords?)\s*(?:\]|】)?/i.test(t)) {
           lastEnMetaIdx = i;
         } else if (lastEnMetaIdx !== -1 && t.length > 0) {
-          // 如果下一非空段刚好是被删掉的“引言”标题，往后再看一段
-          const isDeletedIntro = active.some(
-            (it) => it.paraIdx === i && it.suggest === "" && /引言|前言|导言|绪论/.test(it.found)
-          );
-          if (isDeletedIntro) {
-            // 原标题行本身被修订删除，接受修订后保留该空行即可；无需额外插空段
-            break;
-          }
-          // 检查 lastEnMetaIdx 和当前非空段之间是否已有空段
+          const hasDelIntro =
+            latestParas[i].getElementsByTagNameNS(W_NS, "del").length > 0 &&
+            /引言|前言|导言|绪论/.test(latestParas[i].textContent || "");
+          if (hasDelIntro) break;
           let hasBlankBetween = false;
           for (let j = lastEnMetaIdx + 1; j < i; j++) {
-            if (getParagraphText(paragraphs[j]).trim() === "") {
+            if (getParagraphText(latestParas[j]).trim() === "") {
               hasBlankBetween = true;
               break;
             }
           }
-          if (!hasBlankBetween && paragraphs[i].parentNode) {
+          if (!hasBlankBetween && latestParas[i].parentNode) {
             const blankP = wEl(xmlDoc, "p");
             const bpPr = wEl(xmlDoc, "pPr");
             const bSp = wEl(xmlDoc, "spacing");
@@ -1942,7 +2157,7 @@
             bSp.setAttributeNS(W_NS, "w:lineRule", "auto");
             bpPr.appendChild(bSp);
             blankP.appendChild(bpPr);
-            paragraphs[i].parentNode.insertBefore(blankP, paragraphs[i]);
+            latestParas[i].parentNode.insertBefore(blankP, latestParas[i]);
           }
           break;
         }
