@@ -39,17 +39,26 @@
     { pattern: /蔵腑|藏腑/g, replace: null, action: "comment", message: "现代行文规范为“脏腑”（如系古籍原文请保留）" }
   ];
 
-  // 英文版中医药术语提示规则
+  // 英文版药材拉丁名常见前缀、穴位代码与方剂拼音后缀（用于五类术语三语境校验）
+  const EN_LATIN_HERB_PREFIXES =
+    "(?:Radix|Rhizoma|Herba|Folium|Flos|Fructus|Semen|Cortex|Pericarpium|Caulis|Lignum|Ramulus|Bulbus|Tuber|Spina|Stigma|Succus|Resina|Poria|Ganoderma|Cordyceps|Cornu|Concha|Secretio|Faeces|Periostracum|Carapax|Plastrum|Gemma|Calculus|Colla|Massa|Medulla|Nidus|Ootheca|Squama|Thallus|Triticum|Ustilago|Exocarpium|Endothelium|Bile|Galla|Stamen|Receptaculum|Myrrha|Olibanum|Borneolum|Camphora|Moschus|Cinnabaris|Gypsum|Alumen|Sulfur|Talcum|Realgar|Natrii|Succinum|Magnetitum)";
+
+  // 经络穴位国际代码（区分大小写，排除普通英文词如 in 5 / is 3；支持 EX-HN1 等经外奇穴）
+  const EN_ACUPOINT_CODE_RE =
+    /\b((?:LU|LI|ST|SP|HT|SI|BL|KI|KD|PC|TE|SJ|TB|GB|LR|LV|GV|DU|CV|RN)[\s-]?\d{1,2}|EX-(?:HN|CA|B|UE|LE)\d{1,2})\b/;
+
+  // 常见方剂拼音尾字（仅在圆括号含中文时作为辅助识别）
+  const EN_FORMULA_SUFFIX_RE =
+    /\b(?:Tang|Wan|San|Yin|Gao|Jian|Dan|Pian|Fang|Ji|Lu|Jiu|Cha)\s*$/i;
+
+  // 英文版中医药术语提示规则（(Note N) 位置已升级为 scanEnPunctAndCitations 自动修订）
   const EN_TERM_RULES = [
     {
-      pattern: /\bthe\s+(lungs|kidneys)\b/gi,
+      pattern:
+        /\b(?:(?:tonify|tonifying|nourish|nourishing|warm|warming|clear|clearing|disperse|dispersing|regulate|regulating|strengthen|strengthening|invigorate|invigorating|benefit|benefiting|deficiency\s+of|qi\s+of|yin\s+of|yang\s+of|essence\s+of|meridian\s+of|channel\s+of|zang-?fu|spleen\s+and|liver\s+and|heart\s+and)\s+(?:the\s+)?(lungs|kidneys)|(lungs|kidneys)\s+(?:qi|yin|yang|essence|deficiency|meridian|channel)|the\s+(lungs|kidneys))\b/gi,
       action: "comment",
-      message: "英文刊术语规范：中医意义上的“肺、肾”一律不加 s（the lung / the kidney）；西医解剖学意义才加 s（the lungs / the kidneys）。请按语境核对。"
-    },
-    {
-      pattern: /[.,;:]\s*\(Note\s+\d+\)/g,
-      action: "comment",
-      message: "英文刊模板规定：(Note 1) 应放在标点符号之前（如 word (Note 1). 而非 word. (Note 1)）。"
+      message:
+        "英文刊术语规范：中医意义上的“肺、肾”一律不加 s（the lung / the kidney）；西医解剖学意义才加 s（the lungs / the kidneys）。请按语境核对。"
     }
   ];
 
@@ -197,6 +206,9 @@
     CJK_GLOBAL_RE,
     LATIN_GLOBAL_RE,
     FW_ALNUM_RE,
+    EN_LATIN_HERB_PREFIXES,
+    EN_ACUPOINT_CODE_RE,
+    EN_FORMULA_SUFFIX_RE,
     ZH_CONFUSABLE_RULES,
     EN_TERM_RULES,
     SPECS,
