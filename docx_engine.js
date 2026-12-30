@@ -312,25 +312,46 @@
 
   function setParaStyle(xmlDoc, pEl, opts) {
     const pPr = getOrCreateChild(xmlDoc, pEl, "pPr", true);
+    if (opts.keepNext) {
+      getOrCreateChild(xmlDoc, pPr, "keepNext", false);
+    }
     if (opts.shading) {
       const shd = getOrCreateChild(xmlDoc, pPr, "shd", false);
       shd.setAttributeNS(W_NS, "w:val", "clear");
       shd.setAttributeNS(W_NS, "w:color", "auto");
       shd.setAttributeNS(W_NS, "w:fill", opts.shading.replace(/^#/, ""));
     }
-    if (opts.lineSpacing) {
-      // 关闭文档网格对齐，避免 1.5 倍行距被 linePitch=312 拉成 2.6 倍行距导致页数暴涨
+    if (opts.lineSpacing || opts.spaceBefore !== undefined || opts.spaceAfter !== undefined) {
+      // 关闭文档网格对齐，避免行距被 linePitch 拉伸导致页数暴涨
       const snap = getOrCreateChild(xmlDoc, pPr, "snapToGrid", false);
       snap.setAttributeNS(W_NS, "w:val", "0");
       const spacing = getOrCreateChild(xmlDoc, pPr, "spacing", false);
-      spacing.setAttributeNS(W_NS, "w:line", String(opts.lineSpacing));
-      spacing.setAttributeNS(W_NS, "w:lineRule", "auto");
+      if (opts.lineSpacing) {
+        spacing.setAttributeNS(W_NS, "w:line", String(opts.lineSpacing));
+        spacing.setAttributeNS(W_NS, "w:lineRule", "auto");
+      }
+      if (opts.spaceBefore !== undefined) {
+        spacing.setAttributeNS(W_NS, "w:before", String(opts.spaceBefore));
+      }
+      if (opts.spaceAfter !== undefined) {
+        spacing.setAttributeNS(W_NS, "w:after", String(opts.spaceAfter));
+      }
     }
     if (opts.jc) {
       const jc = getOrCreateChild(xmlDoc, pPr, "jc", false);
       jc.setAttributeNS(W_NS, "w:val", opts.jc);
     }
-    if (opts.firstLineChars !== undefined) {
+    if (opts.hangingTwips !== undefined && opts.hangingTwips > 0) {
+      const ind = getOrCreateChild(xmlDoc, pPr, "ind", false);
+      ind.removeAttributeNS(W_NS, "firstLine");
+      ind.removeAttribute("w:firstLine");
+      ind.removeAttributeNS(W_NS, "firstLineChars");
+      ind.removeAttribute("w:firstLineChars");
+      ind.removeAttributeNS(W_NS, "hangingChars");
+      ind.removeAttribute("w:hangingChars");
+      ind.setAttributeNS(W_NS, "w:left", String(opts.hangingTwips));
+      ind.setAttributeNS(W_NS, "w:hanging", String(opts.hangingTwips));
+    } else if (opts.firstLineChars !== undefined) {
       const ind = getOrCreateChild(xmlDoc, pPr, "ind", false);
       ind.removeAttributeNS(W_NS, "hanging");
       ind.removeAttribute("w:hanging");
@@ -346,6 +367,15 @@
         ind.setAttributeNS(W_NS, "w:firstLineChars", String(opts.firstLineChars));
         ind.setAttributeNS(W_NS, "w:firstLine", String(twips));
       }
+    } else if (opts.firstLineTwips !== undefined) {
+      const ind = getOrCreateChild(xmlDoc, pPr, "ind", false);
+      ind.removeAttributeNS(W_NS, "firstLineChars");
+      ind.removeAttribute("w:firstLineChars");
+      ind.removeAttributeNS(W_NS, "hanging");
+      ind.removeAttribute("w:hanging");
+      ind.removeAttributeNS(W_NS, "hangingChars");
+      ind.removeAttribute("w:hangingChars");
+      ind.setAttributeNS(W_NS, "w:firstLine", String(opts.firstLineTwips));
     }
     sortChildrenByOrder(pPr, PPR_ORDER);
   }
@@ -1329,24 +1359,8 @@
         break;
       }
     }
-    // 4. 一级标题缺半角点（如 "1 Introduction" -> "1. Introduction"）
-    const enH1NoDot = text.match(/^(\d+)(\s+)([A-Z])/);
-    if (enH1NoDot && s.split(/\s+/).length <= 16 && s.length <= 140 && !/^\d+\./.test(s)) {
-      addIssue({
-        category: "meta",
-        action: "revise",
-        paraIdx: pIdx,
-        start: enH1NoDot[1].length,
-        end: enH1NoDot[1].length + enH1NoDot[2].length,
-        found: enH1NoDot[2],
-        suggest: ". ",
-        before: enH1NoDot[1],
-        after: text.slice(enH1NoDot[1].length + enH1NoDot[2].length, enH1NoDot[1].length + 22),
-        message: "英文刊官方模板一级标题格式为 “1. Introduction”（Times New Roman, 14 pt, Bold）。"
-      });
-    }
-    // 5. Figure / Table 题注缺少版权来源提示
-    if (/^(?:Figure|Table)\s+\d+/i.test(s) && !/source\s+with\s+permission\s+from/i.test(s) && s.length <= 260) {
+    // 4. Figure / Table 题注缺少版权来源提示（放宽至 900 字以覆盖长图题）
+    if (/^(?:Figure|Table)\s+\d+/i.test(s) && !/source\s+with\s+permission\s+from/i.test(s) && s.length <= 900) {
       addIssue({
         category: "meta",
         action: "comment",
@@ -1355,7 +1369,7 @@
         suggest: "补充 (source with permission from: ...)",
         before: "",
         after: "",
-        message: "英文刊模板规定 Figure/Table 题注须标明来源：(source with permission from: taken by the author(s) / ***Library / picture made by the author(s) / source)。"
+        message: "英文刊已出版标准规定 Figure/Table 题注须标明来源：(source with permission from: taken by the author(s) / ***Library / picture made by the author(s) / source)。"
       });
     }
     // 6. 标题 / 摘要 / 关键词内不宜出现中文字符（官方五类术语规则）
@@ -1398,17 +1412,18 @@
     if (/^(?:\[|【)\s*Keywords?\s*(?:\]|】)/i.test(s) || /^Keywords?(?:\s|[：:.]|$)/i.test(s)) return "en_keywords";
     if (/^(?:First\s+and\s+Corresponding|First|Corresponding)\s+author\s*[：:]/i.test(s)) return "en_author_meta";
     if (/^ORCID\s*[：:]/i.test(s)) return "en_author_meta";
-    if (/^Figure\s+\d+/i.test(s) && s.length <= 260) return "en_figure_caption";
-    if (/^Table\s+\d+/i.test(s) && s.length <= 260) return "en_table_caption";
-    if (/^Note\s+\d+\./i.test(s)) return "en_note_item";
-    // 仅匹配独立成行的文末标题（不误伤包含软换行的混合段如 "None.\nEthical approval"）
+    if (/^Figure\s+\d+/i.test(s) && s.length <= 900) return "en_figure_caption";
+    if (/^Table\s+\d+/i.test(s) && s.length <= 900) return "en_table_caption";
+    if (/^Notes\s*$/i.test(s)) return "en_notes_heading";
+    // 仅匹配独立成行的文末标题（不误伤包含软换行的混合段）
     if (
       !/\n/.test(s) &&
       s.length <= 100 &&
-      /^(Notes|Funding|Ethical approval|Author contributions?|Declaration of generative AI.*|Conflicts? of interest|Acknowledgments?|References?)\s*$/i.test(s)
+      /^(Funding|Ethical approval|Author contributions?|Declaration of generative AI.*|Conflicts? of interest|Acknowledgments?|References?)\s*$/i.test(s)
     ) {
       return "en_back_heading";
     }
+    if (/^Note\s+\d+\./i.test(s) || (ctx.inNotes && /^\d+\.\s+/.test(s))) return "en_note_item";
     if (/^\d+\.\d+\.\d+\s+/.test(s) && s.length <= 120) return "h3";
     if (/^\d+\.\d+\s+/.test(s) && s.length <= 120) return "h2";
     if (/^\d+\.?\s+[A-Z]/.test(s) && s.split(/\s+/).length <= 18 && s.length <= 140) return "h1";
@@ -2299,241 +2314,18 @@
     }
   }
 
-  function computeMinimalDiffSpan(oldText, newText) {
-    const a = String(oldText || "");
-    const b = String(newText || "");
-    if (a === b) return null;
-    let prefix = 0;
-    const minLen = Math.min(a.length, b.length);
-    while (prefix < minLen && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++;
-    let suffix = 0;
-    while (
-      suffix < minLen - prefix &&
-      a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)
-    ) {
-      suffix++;
-    }
-    const endA = a.length - suffix;
-    const endB = b.length - suffix;
-    // Word Track Changes 需要非空删除区间或非空插入区间；纯插入时锚定前一个字符（若在段首则锚定后一个字符）
-    if (prefix === endA) {
-      if (prefix > 0) {
-        return {
-          start: prefix - 1,
-          end: prefix,
-          found: a.slice(prefix - 1, prefix),
-          suggest: a.slice(prefix - 1, prefix) + b.slice(prefix, endB)
-        };
-      }
-      if (a.length > 0) {
-        return {
-          start: 0,
-          end: 1,
-          found: a.slice(0, 1),
-          suggest: b.slice(prefix, endB) + a.slice(0, 1)
-        };
-      }
-      return null;
-    }
-    return {
-      start: prefix,
-      end: endA,
-      found: a.slice(prefix, endA),
-      suggest: b.slice(prefix, endB)
-    };
-  }
-
-  function buildPreviewData(body, paragraphs, fnEntries, endnoteEntries, edition, numberingMap) {
-    const pIndexMap = new Map();
-    paragraphs.forEach((p, idx) => pIndexMap.set(p, idx));
-    const blocks = [];
-    const zhCtx = {
-      seenZhTitle: false,
-      seenZhAbstract: false,
-      seenEnAbstract: false,
-      inBody: false,
-      inBackDecl: false,
-      inRefs: false
-    };
-    const enCtx = {
-      seenEnTitle: false,
-      seenZhTitle: false,
-      seenAbstract: false,
-      inBody: false,
-      inRefs: false
-    };
-    const allTopTexts = [];
-
-    for (let i = 0; i < body.childNodes.length; i++) {
-      const n = body.childNodes[i];
-      if (!n || n.nodeType !== 1 || n.namespaceURI !== W_NS) continue;
-      if (n.localName === "tbl") {
-        const rows = [];
-        const trs = wChildren(n, "tr");
-        for (const tr of trs) {
-          const cells = [];
-          const tcs = wChildren(tr, "tc");
-          for (const tc of tcs) {
-            const tcPs = wChildren(tc, "p");
-            cells.push(tcPs.map((tp) => getParagraphText(tp).trim()).join(" "));
-          }
-          rows.push(cells);
-        }
-        if (rows.length) blocks.push({ type: "tbl", rows });
-        continue;
-      }
-      if (n.localName !== "p") continue;
-      const pIdx = pIndexMap.get(n);
-      if (pIdx === undefined) continue;
-      const rawText = getParagraphText(n);
-      const trimmed = rawText.trim();
-      const hasImg =
-        n.getElementsByTagNameNS(W_NS, "drawing").length > 0 ||
-        n.getElementsByTagNameNS(W_NS, "pict").length > 0;
-      if (!trimmed && !hasImg) continue;
-      allTopTexts.push(trimmed);
-
-      let role = "body";
-      if (edition === "zh") {
-        if (!trimmed && hasImg) {
-          role = "image";
-        } else {
-          role = classifyZhParagraph(trimmed, zhCtx, n, numberingMap);
-          if (role === "zh_abstract") zhCtx.seenZhAbstract = true;
-          if (role === "en_abstract" || role === "en_keywords") {
-            zhCtx.seenEnAbstract = true;
-            zhCtx.inBackDecl = false;
-            zhCtx.inRefs = false;
-          }
-          if (role === "h1") {
-            zhCtx.inBody = true;
-            zhCtx.inBackDecl = false;
-          }
-          if (role === "back_heading" && /^参考文献/.test(trimmed)) {
-            zhCtx.inRefs = true;
-            zhCtx.inBackDecl = false;
-          } else if (role === "back_heading" && /(?:作者贡献|生成式人工智能|GenAI)/i.test(trimmed)) {
-            zhCtx.inBackDecl = true;
-            zhCtx.inRefs = false;
-          } else if (role === "back_heading") {
-            zhCtx.inRefs = false;
-            zhCtx.inBackDecl = false;
-          }
-          if (role === "body") {
-            if (zhCtx.inRefs) role = "ref_item";
-            else if (zhCtx.inBackDecl) role = "back_decl_body";
-          }
-        }
-      } else {
-        if (!trimmed && hasImg) {
-          role = "image";
-        } else {
-          role = classifyEnParagraph(trimmed, enCtx);
-          if (role === "en_abstract" || role === "en_keywords") enCtx.seenAbstract = true;
-          if (role === "h1") enCtx.inBody = true;
-          if (role === "en_back_heading" && /^References?/i.test(trimmed)) {
-            enCtx.inRefs = true;
-          } else if (role === "en_back_heading") {
-            enCtx.inRefs = false;
-          }
-          if (role === "body" && enCtx.inRefs) role = "ref_item";
-        }
-      }
-      const { rawText: editableText } = collectEditableRuns(n);
-      blocks.push({
-        type: "p",
-        key: `body:${pIdx}`,
-        paraIdx: pIdx,
-        role,
-        text: rawText,
-        editableText,
-        hasImg
-      });
-    }
-
-    const joined = allTopTexts.join("\n");
-    const autoInsert = [];
-    if (edition === "zh") {
-      if (!/作者贡献/.test(joined)) {
-        autoInsert.push(
-          { key: "auto:contrib:0", role: "back_heading", text: "作者贡献度声明" },
-          { key: "auto:contrib:1", role: "back_decl_body", text: "作者1：" },
-          { key: "auto:contrib:2", role: "back_decl_body", text: "作者2：" },
-          { key: "auto:contrib:3", role: "back_decl_body", text: "通信作者：" }
-        );
-      }
-      if (!/生成式人工智能|GenAI/i.test(joined)) {
-        autoInsert.push(
-          { key: "auto:genai:0", role: "back_heading", text: "生成式人工智能使用说明（请根据实际情况，按照以下模版填写）" },
-          { key: "auto:genai:1", role: "back_decl_body", text: "1.未使用任何GenAI工具。" },
-          {
-            key: "auto:genai:2",
-            role: "back_decl_body",
-            text: "2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。"
-          }
-        );
-      }
-    } else {
-      const enDefs = [
-        [/\bFunding\b/i, "Funding", "This study was financed by the grants from XXX (No.XXXXX)"],
-        [
-          /Ethical\s+approval/i,
-          "Ethical approval",
-          "This study does not contain any studies with human or animal subjects performed by any of the authors."
-        ],
-        [
-          /Author\s+Contributions?/i,
-          "Author Contributions",
-          "XXX drafted and revised the manuscript, XXX participated in data analysis, participated in research design"
-        ],
-        [
-          /Conflicts?\s+of\s+interest/i,
-          "Conflicts of interest",
-          "The author(s) declare(s) no financial or other conflicts of interest."
-        ]
-      ];
-      for (const [re, h, b] of enDefs) {
-        if (!re.test(joined)) {
-          const slug = h.replace(/\s+/g, "_");
-          autoInsert.push(
-            { key: `auto:en:${slug}:h`, role: "en_back_heading", text: h },
-            { key: `auto:en:${slug}:b`, role: "back_decl_body", text: b }
-          );
-        }
-      }
-    }
-
-    const footnotes = (fnEntries || []).map((e) => ({
-      key: `fn:${e.id}:${e.pIdxInFn}`,
-      id: e.id,
-      pIdxInFn: e.pIdxInFn,
-      text: e.text
-    }));
-    const endnotes = (endnoteEntries || []).map((e) => ({
-      key: `en:${e.endnoteId || e.id}:${e.endnoteParaIdx || 0}`,
-      id: e.endnoteId || e.id,
-      endnoteParaIdx: e.endnoteParaIdx || 0,
-      seq: e.seq,
-      text: e.text,
-      rawText: e.rawText
-    }));
-
-    return { blocks, footnotes, endnotes, autoInsert };
-  }
-
   async function analyzeDocx(arrayBuffer, edition, options) {
     const zip = await JSZip.loadAsync(arrayBuffer);
     const docEntry = zip.file("word/document.xml");
     if (!docEntry) {
       throw new Error("未找到 word/document.xml，请确认这是有效的 .docx 文件。");
     }
-    const [xmlStr, footnotesText, endnotesText, endnoteEntries, fnEntries, numberingMap] = await Promise.all([
+    const [xmlStr, footnotesText, endnotesText, endnoteEntries, fnEntries] = await Promise.all([
       docEntry.async("string"),
       extractXmlText(zip, "word/footnotes.xml"),
       extractXmlText(zip, "word/endnotes.xml"),
       extractEndnoteEntries(zip),
-      extractFootnoteEntries(zip),
-      parseNumberingMap(zip)
+      extractFootnoteEntries(zip)
     ]);
     const xmlDoc = parseXml(xmlStr);
     const body = wFirst(xmlDoc.documentElement, "body");
@@ -2620,9 +2412,7 @@
           hasEndnotes: Boolean(endnotesText.trim())
         };
 
-    const preview = buildPreviewData(body, paragraphs, fnEntries, endnoteEntries, edition, numberingMap);
-
-    return { zip, stats, issues, preview };
+    return { zip, stats, issues };
   }
 
   function appendRunText(xmlDoc, parent, text, rPrTemplate) {
@@ -2691,16 +2481,145 @@
     pEl.appendChild(refRun);
   }
 
-  async function buildRevisedDocx(arrayBuffer, edition, issues, options, manualEdits) {
-    const edits = manualEdits && typeof manualEdits === "object" ? manualEdits : {};
+  const EN_BACK_SPLIT_RE = /(Notes|Funding|Ethical\s+approval|Author\s+contributions?|Declaration\s+of\s+generative\s+AI(?:\s+and\s+AI-assisted\s+technologies\s+in\s+the\s+writing\s+process)?|Conflicts?\s+of\s+interest|Acknowledgments?|References?)/i;
+
+  function splitSoftBreakBackMatterParagraphs(xmlDoc, body) {
+    const topPs = [];
+    for (let i = 0; i < body.childNodes.length; i++) {
+      const n = body.childNodes[i];
+      if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === "p") topPs.push(n);
+    }
+    const splitMap = new Map();
+    for (const pEl of topPs) {
+      const brs = pEl.getElementsByTagNameNS(W_NS, "br");
+      let hasSoftBr = false;
+      for (let bi = 0; bi < brs.length; bi++) {
+        const bType = brs[bi].getAttributeNS(W_NS, "type") || brs[bi].getAttribute("w:type") || "";
+        if (bType !== "page" && bType !== "column") {
+          hasSoftBr = true;
+          break;
+        }
+      }
+      if (!hasSoftBr) continue;
+      const fullTxt = getParagraphText(pEl);
+      if (!EN_BACK_SPLIT_RE.test(fullTxt)) continue;
+
+      // 将段落内的直接子节点按软换行 <w:br/> 拆分为多个独立段落片段
+      const pPr = wFirst(pEl, "pPr");
+      const segments = [[]];
+      for (let ci = 0; ci < pEl.childNodes.length; ci++) {
+        const child = pEl.childNodes[ci];
+        if (child === pPr) continue;
+        if (child.nodeType === 1 && child.namespaceURI === W_NS && child.localName === "r") {
+          const rPr = wFirst(child, "rPr");
+          let curRun = null;
+          for (let ri = 0; ri < child.childNodes.length; ri++) {
+            const rc = child.childNodes[ri];
+            if (rc.nodeType === 1 && rc.namespaceURI === W_NS && rc.localName === "rPr") continue;
+            if (rc.nodeType === 1 && rc.namespaceURI === W_NS && rc.localName === "br") {
+              const bType = rc.getAttributeNS(W_NS, "type") || rc.getAttribute("w:type") || "";
+              if (bType !== "page" && bType !== "column") {
+                curRun = null;
+                segments.push([]);
+                continue;
+              }
+            }
+            if (!curRun) {
+              curRun = wEl(xmlDoc, "r");
+              if (rPr) curRun.appendChild(rPr.cloneNode(true));
+              segments[segments.length - 1].push(curRun);
+            }
+            curRun.appendChild(rc.cloneNode(true));
+          }
+        } else {
+          segments[segments.length - 1].push(child.cloneNode(true));
+        }
+      }
+      const nonEmptySegs = segments.filter((seg) =>
+        seg.some((node) => {
+          const ts = node.getElementsByTagNameNS ? node.getElementsByTagNameNS(W_NS, "t") : [];
+          for (let ti = 0; ti < ts.length; ti++) {
+            if ((ts[ti].textContent || "").trim()) return true;
+          }
+          return false;
+        })
+      );
+      if (nonEmptySegs.length <= 1) continue;
+
+      const created = [];
+      for (let si = 0; si < nonEmptySegs.length; si++) {
+        const np = wEl(xmlDoc, "p");
+        if (pPr) {
+          const pPrClone = pPr.cloneNode(true);
+          const sectInP = wFirst(pPrClone, "sectPr");
+          if (sectInP && si < nonEmptySegs.length - 1) pPrClone.removeChild(sectInP);
+          np.appendChild(pPrClone);
+        }
+        for (const node of nonEmptySegs[si]) np.appendChild(node);
+        body.insertBefore(np, pEl);
+        created.push(np);
+      }
+      body.removeChild(pEl);
+      splitMap.set(pEl, created[0]);
+    }
+    return splitMap;
+  }
+
+  function isTableHeaderRowPara(pEl) {
+    let cur = pEl.parentNode;
+    while (cur && !(cur.nodeType === 1 && cur.namespaceURI === W_NS && cur.localName === "tr")) {
+      cur = cur.parentNode;
+    }
+    if (!cur || !cur.parentNode) return false;
+    const rows = wChildren(cur.parentNode, "tr");
+    return rows.length > 0 && rows[0] === cur;
+  }
+
+  async function buildRevisedDocx(arrayBuffer, edition, issues, options) {
     const zip = await JSZip.loadAsync(arrayBuffer);
     const numberingMap = await parseNumberingMap(zip);
     const xmlStr = await zip.file("word/document.xml").async("string");
     const xmlDoc = parseXml(xmlStr);
     const body = wFirst(xmlDoc.documentElement, "body");
-    const paragraphs = [];
-    const allP = body.getElementsByTagNameNS(W_NS, "p");
-    for (let i = 0; i < allP.length; i++) paragraphs.push(allP[i]);
+    let paragraphs = [];
+    const allPInit = body.getElementsByTagNameNS(W_NS, "p");
+    for (let i = 0; i < allPInit.length; i++) paragraphs.push(allPInit[i]);
+
+    const active = issues.filter((it) => it.enabled);
+    const revByEl = new Map();
+    const comByEl = new Map();
+    for (const it of active) {
+      if (it.target === "footnote" || it.target === "endnote") continue;
+      const targetEl = paragraphs[it.paraIdx];
+      if (!targetEl) continue;
+      if (it.action === "revise" && it.start !== null && it.end !== null) {
+        if (!revByEl.has(targetEl)) revByEl.set(targetEl, []);
+        revByEl.get(targetEl).push(it);
+      } else if (options.comments) {
+        if (!comByEl.has(targetEl)) comByEl.set(targetEl, []);
+        comByEl.get(targetEl).push(it);
+      }
+    }
+
+    // 英文版预处理：把用软换行 <w:br/> 合并在一起的文末声明小标题（如 None.\nEthical approval）拆成独立段落
+    if (options.format && edition === "en") {
+      const splitMap = splitSoftBreakBackMatterParagraphs(xmlDoc, body);
+      if (splitMap.size > 0) {
+        for (const [oldEl, newFirst] of splitMap.entries()) {
+          if (revByEl.has(oldEl)) {
+            revByEl.set(newFirst, revByEl.get(oldEl));
+            revByEl.delete(oldEl);
+          }
+          if (comByEl.has(oldEl)) {
+            comByEl.set(newFirst, comByEl.get(oldEl));
+            comByEl.delete(oldEl);
+          }
+        }
+        paragraphs = [];
+        const allPAfter = body.getElementsByTagNameNS(W_NS, "p");
+        for (let i = 0; i < allPAfter.length; i++) paragraphs.push(allPAfter[i]);
+      }
+    }
 
     const rules = root.CMC_RULES;
     const spec = rules.SPECS[edition];
@@ -2725,24 +2644,37 @@
         seenZhTitle: false,
         seenAbstract: false,
         inBody: false,
+        afterHeading: false,
+        inNotes: false,
+        inBackDecl: false,
         inRefs: false
       };
+      let enAuthorPara = null;
+      let enAbstractPara = null;
       let enKeywordsPara = null;
       let enFirstH1Idx = -1;
 
       paragraphs.forEach((pEl, pIdx) => {
         // 表格单元格内文字保持紧凑，不套用正文行距或首行缩进
         if (isInsideTableCell(pEl)) {
+          const isEnHdr = edition === "en" && isTableHeaderRowPara(pEl);
+          const cellFont = edition === "en" ? (spec.headingAsciiFont || "Arial") : spec.asciiFont;
+          const cellSize = edition === "en" ? (spec.tableCellSizePt || 9) : 10.5;
           const runs = wChildren(pEl, "r");
           for (const r of runs) {
             const rPr = getOrCreateChild(xmlDoc, r, "rPr", true);
             setRunStyle(xmlDoc, rPr, {
-              asciiFont: spec.asciiFont,
+              asciiFont: cellFont,
               eastAsiaFont: "宋体",
-              sizePt: edition === "en" ? 8.5 : 10.5
+              sizePt: cellSize,
+              bold: edition === "en" ? isEnHdr : undefined
             });
           }
-          setParaStyle(xmlDoc, pEl, { lineSpacing: 240, firstLineChars: 0 });
+          setParaStyle(xmlDoc, pEl, {
+            lineSpacing: edition === "en" ? 220 : 240,
+            firstLineTwips: edition === "en" ? 0 : undefined,
+            firstLineChars: edition === "en" ? undefined : 0
+          });
           return;
         }
 
@@ -2899,124 +2831,247 @@
               break;
           }
         } else {
-          // 英文版（已出版样刊 PDF 双栏版式）
+          // 英文版（严格按 12 页已出版样刊 PDF 标准格式）
           const role = classifyEnParagraph(text, enCtx);
-          if (role === "en_abstract" || role === "en_keywords") enCtx.seenAbstract = true;
-          if (role === "en_keywords" && enFirstH1Idx === -1) enKeywordsPara = pEl;
+          if (role === "en_author" && !enAuthorPara) enAuthorPara = pEl;
+          if (role === "en_abstract") {
+            enCtx.seenAbstract = true;
+            if (!enAbstractPara) enAbstractPara = pEl;
+          }
+          if (role === "en_keywords") {
+            enCtx.seenAbstract = true;
+            if (enFirstH1Idx === -1) enKeywordsPara = pEl;
+          }
           if (role === "h1") {
             enCtx.inBody = true;
+            enCtx.afterHeading = true;
+            enCtx.inNotes = false;
+            enCtx.inBackDecl = false;
             if (enFirstH1Idx === -1) enFirstH1Idx = pIdx;
-          }
-          if (role === "en_back_heading" && /^References?/i.test(text)) {
-            enCtx.inRefs = true;
-          } else if (role === "en_back_heading") {
+          } else if (role === "h2" || role === "h3") {
+            enCtx.afterHeading = true;
+          } else if (role === "en_notes_heading") {
+            enCtx.inNotes = true;
+            enCtx.inBackDecl = false;
             enCtx.inRefs = false;
+            enCtx.afterHeading = true;
+          } else if (role === "en_back_heading") {
+            enCtx.inNotes = false;
+            enCtx.afterHeading = true;
+            if (/^References?/i.test(text)) {
+              enCtx.inRefs = true;
+              enCtx.inBackDecl = false;
+            } else {
+              enCtx.inRefs = false;
+              enCtx.inBackDecl = true;
+            }
           }
 
           switch (role) {
             case "en_title":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || spec.asciiFont,
+                asciiFont: spec.headingAsciiFont || "Arial",
                 eastAsiaFont: "宋体",
                 sizePt: spec.titleSizePt,
                 bold: true
               };
-              setParaStyle(xmlDoc, pEl, { jc: spec.titleJc || "center", firstLineChars: 0, lineSpacing: 300 });
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 260, spaceAfter: 80 });
               break;
             case "zh_subtitle":
               runOpts = {
-                asciiFont: spec.asciiFont,
+                asciiFont: spec.headingAsciiFont || "Arial",
                 eastAsiaFont: "黑体",
-                sizePt: spec.zhSubtitleSizePt || 14,
+                sizePt: spec.zhSubtitleSizePt,
                 bold: true
               };
-              setParaStyle(xmlDoc, pEl, { jc: spec.titleJc || "center", firstLineChars: 0, lineSpacing: 300 });
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 260, spaceAfter: 80 });
               break;
             case "en_author":
               runOpts = {
-                asciiFont: spec.asciiFont,
+                asciiFont: spec.headingAsciiFont || "Arial",
                 eastAsiaFont: "宋体",
-                sizePt: spec.authorSizePt || 12,
+                sizePt: spec.authorSizePt,
                 bold: false
               };
-              setParaStyle(xmlDoc, pEl, { jc: spec.titleJc || "center", firstLineChars: 0, lineSpacing: 280 });
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 240, spaceAfter: 120 });
               break;
             case "en_affil":
-              runOpts = {
-                asciiFont: spec.asciiFont,
-                eastAsiaFont: "宋体",
-                sizePt: spec.affilSizePt || 11,
-                bold: false
-              };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: 240 });
-              break;
             case "en_author_meta":
-              runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.affilSizePt || 11 };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: 240 });
+              runOpts = {
+                asciiFont: spec.headingAsciiFont || "Arial",
+                eastAsiaFont: "宋体",
+                sizePt: spec.affilSizePt
+              };
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 220 });
               break;
             case "en_abstract":
             case "en_keywords":
-              runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.abstractSizePt || 12 };
+              runOpts = {
+                asciiFont: spec.headingAsciiFont || "Arial",
+                eastAsiaFont: "宋体",
+                sizePt: spec.abstractSizePt
+              };
               setParaStyle(xmlDoc, pEl, {
                 jc: "both",
-                firstLineChars: 0,
-                lineSpacing: spec.abstractSizePt ? 260 : 360,
-                shading: spec.abstractShading || undefined
+                firstLineTwips: 0,
+                lineSpacing: 230,
+                shading: spec.abstractShading
               });
               break;
             case "h1":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || spec.asciiFont,
+                asciiFont: spec.headingAsciiFont || "Arial",
                 eastAsiaFont: "宋体",
                 sizePt: spec.h1SizePt,
                 bold: true,
-                color: spec.h1Color || undefined
+                color: spec.h1Color
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: spec.bodyLineSpacing || 360 });
+              setParaStyle(xmlDoc, pEl, {
+                jc: "left",
+                firstLineTwips: 0,
+                lineSpacing: 260,
+                spaceBefore: 200,
+                spaceAfter: 80,
+                keepNext: true
+              });
               break;
             case "h2":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || spec.asciiFont,
+                asciiFont: spec.headingAsciiFont || "Arial",
                 eastAsiaFont: "宋体",
                 sizePt: spec.h2SizePt,
-                bold: true
+                bold: true,
+                color: spec.h2Color
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: spec.bodyLineSpacing || 360 });
+              setParaStyle(xmlDoc, pEl, {
+                jc: "left",
+                firstLineTwips: 0,
+                lineSpacing: 240,
+                spaceBefore: 160,
+                spaceAfter: 60,
+                keepNext: true
+              });
               break;
             case "h3":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || spec.asciiFont,
+                asciiFont: spec.headingAsciiFont || "Arial",
                 eastAsiaFont: "宋体",
                 sizePt: spec.h3SizePt,
-                bold: true
+                bold: true,
+                color: "231F20"
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: spec.bodyLineSpacing || 360 });
+              setParaStyle(xmlDoc, pEl, {
+                jc: "left",
+                firstLineTwips: 0,
+                lineSpacing: 240,
+                spaceBefore: 120,
+                spaceAfter: 40,
+                keepNext: true
+              });
+              break;
+            case "en_notes_heading":
+              runOpts = {
+                asciiFont: spec.headingAsciiFont || "Arial",
+                eastAsiaFont: "宋体",
+                sizePt: spec.notesHeadingSizePt,
+                bold: true,
+                color: spec.notesHeadingColor
+              };
+              setParaStyle(xmlDoc, pEl, {
+                jc: "left",
+                firstLineTwips: 0,
+                lineSpacing: 260,
+                spaceBefore: 200,
+                spaceAfter: 80,
+                keepNext: true
+              });
               break;
             case "en_back_heading":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || spec.asciiFont,
+                asciiFont: spec.headingAsciiFont || "Arial",
                 eastAsiaFont: "宋体",
-                sizePt: spec.backHeadingSizePt || 12,
+                sizePt: spec.backHeadingSizePt,
                 bold: true,
-                color: spec.backHeadingColor || undefined
+                color: spec.backHeadingColor
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineChars: 0, lineSpacing: 260 });
+              setParaStyle(xmlDoc, pEl, {
+                jc: "left",
+                firstLineTwips: 0,
+                lineSpacing: 240,
+                spaceBefore: 160,
+                spaceAfter: 60,
+                keepNext: true
+              });
               break;
             case "en_figure_caption":
+              runOpts = {
+                asciiFont: spec.headingAsciiFont || "Arial",
+                eastAsiaFont: "宋体",
+                sizePt: spec.captionSizePt
+              };
+              setParaStyle(xmlDoc, pEl, {
+                jc: "both",
+                firstLineTwips: 0,
+                lineSpacing: 220,
+                spaceBefore: 60,
+                spaceAfter: 120
+              });
+              break;
             case "en_table_caption":
-              runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.captionSizePt || 10.5 };
-              setParaStyle(xmlDoc, pEl, { jc: "both", firstLineChars: 0, lineSpacing: 240 });
+              runOpts = {
+                asciiFont: spec.headingAsciiFont || "Arial",
+                eastAsiaFont: "宋体",
+                sizePt: spec.captionSizePt,
+                bold: true,
+                color: spec.h1Color
+              };
+              setParaStyle(xmlDoc, pEl, {
+                jc: "left",
+                firstLineTwips: 0,
+                lineSpacing: 220,
+                spaceBefore: 120,
+                spaceAfter: 60,
+                keepNext: true
+              });
               break;
             case "en_note_item":
-              runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.noteSizePt || 11.5 };
-              setParaStyle(xmlDoc, pEl, { jc: "both", firstLineChars: 200, lineSpacing: 260 });
+              runOpts = {
+                asciiFont: spec.asciiFont,
+                eastAsiaFont: "宋体",
+                sizePt: spec.noteSizePt
+              };
+              setParaStyle(xmlDoc, pEl, {
+                jc: "both",
+                firstLineTwips: 0,
+                lineSpacing: 240,
+                spaceAfter: 40
+              });
               break;
             default:
-              if (enCtx.inRefs && spec.refSizePt) {
+              if (enCtx.inRefs) {
                 runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.refSizePt };
-                setParaStyle(xmlDoc, pEl, { lineSpacing: 240, jc: "both", firstLineChars: 0 });
+                setParaStyle(xmlDoc, pEl, {
+                  lineSpacing: 220,
+                  jc: "both",
+                  hangingTwips: spec.refHangingTwips || 360
+                });
+              } else if (enCtx.inBackDecl) {
+                runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.backBodySizePt };
+                setParaStyle(xmlDoc, pEl, {
+                  lineSpacing: 240,
+                  jc: "both",
+                  firstLineTwips: 0
+                });
               } else {
-                setParaStyle(xmlDoc, pEl, { lineSpacing: spec.bodyLineSpacing || 360, jc: "both" });
+                const isOnlyImg =
+                  pEl.getElementsByTagNameNS(W_NS, "drawing").length > 0 ||
+                  pEl.getElementsByTagNameNS(W_NS, "pict").length > 0;
+                setParaStyle(xmlDoc, pEl, {
+                  lineSpacing: spec.bodyLineSpacing || 240,
+                  jc: isOnlyImg ? "center" : "both",
+                  firstLineTwips: isOnlyImg || enCtx.afterHeading ? 0 : (spec.bodyIndentTwips || 200)
+                });
+                if (!isOnlyImg) enCtx.afterHeading = false;
               }
               break;
           }
@@ -3055,6 +3110,130 @@
         );
       }
       applyPageSetup(xmlDoc, body, spec);
+
+      // 英文版已出版样刊 PDF：将位于作者与 Abstract 之间的单位/通信作者/ORCID 迁入首页左下角脚注（8 pt）
+      if (edition === "en" && enAuthorPara && enAbstractPara) {
+        const topKids = [];
+        for (let i = 0; i < body.childNodes.length; i++) {
+          const n = body.childNodes[i];
+          if (n.nodeType === 1 && n.namespaceURI === W_NS && n.localName === "p") topKids.push(n);
+        }
+        const aIdx = topKids.indexOf(enAuthorPara);
+        const absIdx = topKids.indexOf(enAbstractPara);
+        if (aIdx !== -1 && absIdx > aIdx + 1) {
+          const metaNodes = [];
+          const metaLines = [];
+          for (let k = aIdx + 1; k < absIdx; k++) {
+            const mt = getParagraphText(topKids[k]).trim();
+            if (!mt) continue;
+            metaNodes.push(topKids[k]);
+            metaLines.push(mt);
+          }
+          if (metaNodes.length > 0) {
+            let fnDoc;
+            const existingFn = zip.file("word/footnotes.xml");
+            let nextFnId = 1;
+            if (existingFn) {
+              fnDoc = parseXml(await existingFn.async("string"));
+              const exNotes = fnDoc.getElementsByTagNameNS(W_NS, "footnote");
+              for (let i = 0; i < exNotes.length; i++) {
+                const nid = parseInt(
+                  exNotes[i].getAttributeNS(W_NS, "id") || exNotes[i].getAttribute("w:id") || "0",
+                  10
+                );
+                if (!Number.isNaN(nid) && nid >= nextFnId) nextFnId = nid + 1;
+              }
+            } else {
+              fnDoc = parseXml(
+                `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="${W_NS}"><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote></w:footnotes>`
+              );
+            }
+            const fn = wEl(fnDoc, "footnote");
+            fn.setAttributeNS(W_NS, "w:id", String(nextFnId));
+            for (const line of metaLines) {
+              const p = wEl(fnDoc, "p");
+              setParaStyle(fnDoc, p, { jc: "left", lineSpacing: 220, firstLineTwips: 0 });
+              const r = wEl(fnDoc, "r");
+              const rPr = wEl(fnDoc, "rPr");
+              setRunStyle(fnDoc, rPr, {
+                asciiFont: spec.headingAsciiFont || "Arial",
+                eastAsiaFont: "宋体",
+                sizePt: spec.footnoteSizePt || 8
+              });
+              r.appendChild(rPr);
+              const t = wEl(fnDoc, "t");
+              t.setAttributeNS(XML_NS, "xml:space", "preserve");
+              t.textContent = line;
+              r.appendChild(t);
+              p.appendChild(r);
+              fn.appendChild(p);
+            }
+            fnDoc.documentElement.appendChild(fn);
+            zip.file("word/footnotes.xml", serializeXml(fnDoc));
+
+            const ctDoc = parseXml(await zip.file("[Content_Types].xml").async("string"));
+            const overrides = ctDoc.getElementsByTagNameNS(CT_NS, "Override");
+            let hasFnCt = false;
+            for (let i = 0; i < overrides.length; i++) {
+              if (overrides[i].getAttribute("PartName") === "/word/footnotes.xml") {
+                hasFnCt = true;
+                break;
+              }
+            }
+            if (!hasFnCt) {
+              const ov = ctDoc.createElementNS(CT_NS, "Override");
+              ov.setAttribute("PartName", "/word/footnotes.xml");
+              ov.setAttribute("ContentType", FOOTNOTES_CONTENT_TYPE);
+              ctDoc.documentElement.appendChild(ov);
+              zip.file("[Content_Types].xml", serializeXml(ctDoc));
+            }
+
+            const relPath = "word/_rels/document.xml.rels";
+            const relDoc = parseXml(await zip.file(relPath).async("string"));
+            const rels = relDoc.getElementsByTagNameNS(REL_NS, "Relationship");
+            let hasFnRel = false;
+            const usedIds = new Set();
+            for (let i = 0; i < rels.length; i++) {
+              usedIds.add(rels[i].getAttribute("Id"));
+              if (rels[i].getAttribute("Type") === FOOTNOTES_REL_TYPE) hasFnRel = true;
+            }
+            if (!hasFnRel) {
+              let ridNum = 1;
+              while (usedIds.has(`rId${ridNum}`)) ridNum++;
+              const rel = relDoc.createElementNS(REL_NS, "Relationship");
+              rel.setAttribute("Id", `rId${ridNum}`);
+              rel.setAttribute("Type", FOOTNOTES_REL_TYPE);
+              rel.setAttribute("Target", "footnotes.xml");
+              relDoc.documentElement.appendChild(rel);
+              zip.file(relPath, serializeXml(relDoc));
+            }
+
+            const refRun = wEl(xmlDoc, "r");
+            const refRpr = wEl(xmlDoc, "rPr");
+            const va = wEl(xmlDoc, "vertAlign");
+            va.setAttributeNS(W_NS, "w:val", "superscript");
+            refRpr.appendChild(va);
+            refRun.appendChild(refRpr);
+            const fnRef = wEl(xmlDoc, "footnoteReference");
+            fnRef.setAttributeNS(W_NS, "w:id", String(nextFnId));
+            refRun.appendChild(fnRef);
+            enAuthorPara.appendChild(refRun);
+
+            for (const mn of metaNodes) {
+              if (mn.parentNode) mn.parentNode.removeChild(mn);
+            }
+            if (options.comments) {
+              addCommentToParagraph(
+                xmlDoc,
+                enAuthorPara,
+                commentId++,
+                `Moved ${metaLines.length} affiliation/author-meta line(s) into Page 1 footnote (8 pt, matching published PDF).`,
+                commentStore
+              );
+            }
+          }
+        }
+      }
 
       // 英文版已出版样刊 PDF：标题/作者/摘要通栏（单栏），Keywords 后插入连续分节符切换正文双栏
       if (edition === "en" && enKeywordsPara && !isInsideTableCell(enKeywordsPara)) {
@@ -3097,50 +3276,13 @@
       }
     }
 
-    // 2. 分组应用选中的修订、手动在线编辑与批注
-    const active = issues.filter((it) => it.enabled);
-    const revByPara = new Map();
-    const comByPara = new Map();
-
-    for (const it of active) {
-      if (it.target === "footnote" || it.target === "endnote") continue;
-      if (it.action === "revise" && it.start !== null && it.end !== null) {
-        if (!revByPara.has(it.paraIdx)) revByPara.set(it.paraIdx, []);
-        revByPara.get(it.paraIdx).push(it);
-      } else if (options.comments) {
-        if (!comByPara.has(it.paraIdx)) comByPara.set(it.paraIdx, []);
-        comByPara.get(it.paraIdx).push(it);
-      }
-    }
-
-    // 合并用户在线预览时的手动修改（body:<pIdx>）：优先级高于同段自动修订
-    const manualBodyParaSet = new Set();
-    for (const key of Object.keys(edits)) {
-      const m = key.match(/^body:(\d+)$/);
-      if (!m) continue;
-      const pIdx = Number(m[1]);
-      if (paragraphs[pIdx]) manualBodyParaSet.add(pIdx);
-    }
-
-    for (const pIdx of manualBodyParaSet) {
-      const pEl = paragraphs[pIdx];
-      const { rawText } = collectEditableRuns(pEl);
-      const nextText = edits[`body:${pIdx}`];
-      const diff = computeMinimalDiffSpan(rawText, nextText);
-      if (diff) {
-        applySpanRevisionsPreservingSpecialRuns(xmlDoc, pEl, [diff], revIdObj, author, dateIso);
-      }
-    }
-
-    for (const [pIdx, list] of revByPara.entries()) {
-      if (manualBodyParaSet.has(pIdx)) continue;
-      const pEl = paragraphs[pIdx];
-      if (!pEl) continue;
+    // 2. 分组应用选中的修订（使用元素引用以兼容英文版软换行段落拆分）
+    for (const [pEl, list] of revByEl.entries()) {
+      if (!pEl || !pEl.parentNode) continue;
       if (hasComplexInline(pEl)) {
-        // 包含图片/域/脚注/已有修订时，不重建节点，改为安全批注
         if (options.comments) {
-          if (!comByPara.has(pIdx)) comByPara.set(pIdx, []);
-          for (const it of list) comByPara.get(pIdx).push(it);
+          if (!comByEl.has(pEl)) comByEl.set(pEl, []);
+          for (const it of list) comByEl.get(pEl).push(it);
         }
         continue;
       }
@@ -3441,25 +3583,21 @@
         return p;
       }
 
-      const pickAuto = (key, def) => (Object.prototype.hasOwnProperty.call(edits, key) ? edits[key] : def);
       if (!/作者贡献/.test(allBodyText)) {
         const nodes = [
-          makeTemplatePara(pickAuto("auto:contrib:0", "作者贡献度声明"), true),
-          makeTemplatePara(pickAuto("auto:contrib:1", "作者1："), false),
-          makeTemplatePara(pickAuto("auto:contrib:2", "作者2："), false),
-          makeTemplatePara(pickAuto("auto:contrib:3", "通信作者："), false)
+          makeTemplatePara("作者贡献度声明", true),
+          makeTemplatePara("作者1：", false),
+          makeTemplatePara("作者2：", false),
+          makeTemplatePara("通信作者：", false)
         ];
         for (const n of nodes) body.insertBefore(n, insertBeforeNode);
       }
       if (!/生成式人工智能|GenAI/i.test(allBodyText)) {
         const nodes = [
-          makeTemplatePara(pickAuto("auto:genai:0", "生成式人工智能使用说明（请根据实际情况，按照以下模版填写）"), true),
-          makeTemplatePara(pickAuto("auto:genai:1", "1.未使用任何GenAI工具。"), false),
+          makeTemplatePara("生成式人工智能使用说明（请根据实际情况，按照以下模版填写）", true),
+          makeTemplatePara("1.未使用任何GenAI工具。", false),
           makeTemplatePara(
-            pickAuto(
-              "auto:genai:2",
-              "2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。"
-            ),
+            "2.本文于    年  月  日使用          （工具名称及版本号）辅助完成          （使用环节与目的），相关内容体现于论文          （具体位置及方式）。作者已逐一核查、修改，并承担全部责任。",
             false
           )
         ];
@@ -3499,9 +3637,12 @@
               bold: false
             };
         setParaStyle(xmlDoc, p, {
-          lineSpacing: spec.bodyLineSpacing || 260,
+          lineSpacing: 240,
           jc: isHeading ? "left" : "both",
-          firstLineChars: 0
+          firstLineTwips: 0,
+          spaceBefore: isHeading ? 160 : 0,
+          spaceAfter: isHeading ? 60 : 40,
+          keepNext: isHeading
         });
         const pPr = getOrCreateChild(xmlDoc, p, "pPr", true);
         const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
@@ -3542,11 +3683,9 @@
           "The author(s) declare(s) no financial or other conflicts of interest."
         ]);
       }
-      const pickEnAuto = (key, def) => (Object.prototype.hasOwnProperty.call(edits, key) ? edits[key] : def);
       for (const [heading, line] of missingBlocks) {
-        const slug = heading.replace(/\s+/g, "_");
-        body.insertBefore(makeEnPara(pickEnAuto(`auto:en:${slug}:h`, heading), true), enBefore);
-        body.insertBefore(makeEnPara(pickEnAuto(`auto:en:${slug}:b`, line), false), enBefore);
+        body.insertBefore(makeEnPara(heading, true), enBefore);
+        body.insertBefore(makeEnPara(line, false), enBefore);
       }
     }
 
@@ -3617,12 +3756,6 @@
                 for (const rd of runsToDel) {
                   appendDel(fnDoc, pEl, rd.text, revIdObj.value++, author, dateIso, rd.rPr);
                 }
-              }
-            } else if (Object.prototype.hasOwnProperty.call(edits, `fn:${fid}:${pi}`)) {
-              const { rawText: fnRaw } = collectEditableRuns(pEl);
-              const fnDiff = computeMinimalDiffSpan(fnRaw, edits[`fn:${fid}:${pi}`]);
-              if (fnDiff) {
-                applySpanRevisionsPreservingSpecialRuns(fnDoc, pEl, [fnDiff], revIdObj, author, dateIso);
               }
             }
           }
@@ -3730,7 +3863,15 @@
           for (let pi = 0; pi < ps.length; pi++) {
             const pEl = ps[pi];
             if (options.format && spec.refSizePt) {
-              setParaStyle(enDoc, pEl, { lineSpacing: edition === "en" ? 240 : 260, firstLineChars: 0 });
+              if (edition === "en") {
+                setParaStyle(enDoc, pEl, {
+                  lineSpacing: 220,
+                  jc: "both",
+                  hangingTwips: spec.refHangingTwips || 360
+                });
+              } else {
+                setParaStyle(enDoc, pEl, { lineSpacing: 260, firstLineChars: 0 });
+              }
               const runs = wChildren(pEl, "r");
               for (const r of runs) {
                 if (r.getElementsByTagNameNS(W_NS, "endnoteRef").length > 0) continue;
@@ -3743,18 +3884,9 @@
                 );
               }
             }
-            const enKey = `${eid}:${pi}`;
-            if (Object.prototype.hasOwnProperty.call(edits, `en:${enKey}`)) {
-              const { rawText: enRaw } = collectEditableRuns(pEl);
-              const enDiff = computeMinimalDiffSpan(enRaw, edits[`en:${enKey}`]);
-              if (enDiff) {
-                applySpanRevisionsPreservingSpecialRuns(enDoc, pEl, [enDiff], revIdObj, author, dateIso);
-              }
-            } else {
-              const list = revByEn.get(enKey);
-              if (list && list.length) {
-                applySpanRevisionsPreservingSpecialRuns(enDoc, pEl, list, revIdObj, author, dateIso);
-              }
+            const list = revByEn.get(`${eid}:${pi}`);
+            if (list && list.length) {
+              applySpanRevisionsPreservingSpecialRuns(enDoc, pEl, list, revIdObj, author, dateIso);
             }
           }
         }
@@ -3763,9 +3895,8 @@
     }
 
     if (options.comments) {
-      for (const [pIdx, list] of comByPara.entries()) {
-        const pEl = paragraphs[pIdx];
-        if (!pEl) continue;
+      for (const [pEl, list] of comByEl.entries()) {
+        if (!pEl || !pEl.parentNode) continue;
         // 将同段内的多条 ref 提示分组汇总，保持 Word 批注清爽易读
         const refItems = list.filter((it) => it.category === "ref");
         const otherItems = list.filter((it) => it.category !== "ref");

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
-  <link rel="stylesheet" href="styles.css?v=20261230r7" />
+  <link rel="stylesheet" href="styles.css?v=20261230r8" />
 </head>
 <body>
   <header class="topbar">
@@ -110,56 +110,27 @@
         </div>
       </div>
 
-      <div class="view-mode-bar">
-        <div class="view-switch" id="viewSwitch" role="tablist" aria-label="视图模式">
-          <button type="button" class="view-btn active" data-view="split">分屏对照（清单 + 预览编辑）</button>
-          <button type="button" class="view-btn" data-view="list">仅校对清单</button>
-          <button type="button" class="view-btn" data-view="preview">全屏在线预览与编辑</button>
+      <div class="filter-bar">
+        <div class="tabs" id="filterTabs">
+          <button type="button" class="tab active" data-filter="all">全部</button>
+          <button type="button" class="tab" data-filter="revise">自动修订</button>
+          <button type="button" class="tab" data-filter="comment">批注/待确认</button>
+          <button type="button" class="tab" data-filter="meta">版式体检</button>
+          <button type="button" class="tab" data-filter="ref">参考文献 (GB2025)</button>
+          <button type="button" class="tab" data-filter="term">术语/用词</button>
+          <button type="button" class="tab" data-filter="punct">标点/全半角</button>
         </div>
-        <span class="edit-tip">提示：点击右侧文稿任意段落/脚注/尾注/AI说明即可直接修改，导出 Word 时自动生成原生修订</span>
+        <div class="bulk-toggle">
+          <button type="button" class="link-btn" id="btnSelectAll">全选</button>
+          <span>/</span>
+          <button type="button" class="link-btn" id="btnSelectNone">全不选</button>
+        </div>
       </div>
 
-      <div class="workspace-grid view-split" id="workspaceGrid">
-        <div class="issues-pane">
-          <div class="filter-bar">
-            <div class="tabs" id="filterTabs">
-              <button type="button" class="tab active" data-filter="all">全部</button>
-              <button type="button" class="tab" data-filter="revise">自动修订</button>
-              <button type="button" class="tab" data-filter="comment">批注/待确认</button>
-              <button type="button" class="tab" data-filter="meta">模板体检</button>
-              <button type="button" class="tab" data-filter="ref">参考文献 (GB2025)</button>
-              <button type="button" class="tab" data-filter="term">术语/用词</button>
-              <button type="button" class="tab" data-filter="punct">标点/全半角</button>
-            </div>
-            <div class="bulk-toggle">
-              <button type="button" class="link-btn" id="btnSelectAll">全选</button>
-              <span>/</span>
-              <button type="button" class="link-btn" id="btnSelectNone">全不选</button>
-            </div>
-          </div>
+      <div id="issueList" class="issue-list" aria-live="polite"></div>
 
-          <div id="issueList" class="issue-list" aria-live="polite"></div>
-
-          <div id="emptyState" class="empty-state hidden">
-            未发现符合筛选条件的项目。
-          </div>
-        </div>
-
-        <aside class="preview-panel" id="previewPanel">
-          <div class="preview-toolbar">
-            <div class="pmode-switch" id="previewModeSwitch" role="tablist" aria-label="预览模式">
-              <button type="button" class="pmode-btn active" data-pmode="edit">直接编辑（终稿视图）</button>
-              <button type="button" class="pmode-btn" data-pmode="diff">修订痕迹对比（红删绿增）</button>
-            </div>
-            <div class="pmode-actions">
-              <span class="meta-pill" id="manualEditCount">已手动修改 0 处</span>
-              <button type="button" class="link-btn" id="btnResetManual">撤销手动修改</button>
-            </div>
-          </div>
-          <div class="preview-scroll" id="previewScroll">
-            <article id="paperSheet" class="paper-sheet paper-zh"></article>
-          </div>
-        </aside>
+      <div id="emptyState" class="empty-state hidden">
+        未发现符合筛选条件的项目。
       </div>
     </section>
 
@@ -181,10 +152,10 @@
           <div>
             <h4>英文版 <em>Chinese Medicine and Culture</em>（已出版 PDF 版式）</h4>
             <ul>
-              <li>页面与分栏：<code>21.59×28.57 cm</code>，首页标题/作者/灰底摘要（<code>#F2F2F2</code>、<code>9 pt</code>）通栏单栏，<code>Keywords:</code> 后连续分节切换<strong>双栏正文</strong></li>
-              <li>字号层级：标题 <code>20 pt</code> 左对齐、作者 <code>10.5 pt</code>、单位 <code>8 pt</code>、正文 <code>10 pt</code>、一级 <code>12 pt</code> 暗红 <code>#952B2C</code>、二/三级 <code>10 pt</code></li>
-              <li>文末声明（字体字号统一）：<code>Funding</code> / <code>Ethical approval</code> / <code>Author Contributions</code> / <code>Declaration of generative AI...</code> / <code>Conflicts of interest</code> 标题 <code>Arial 9.5 pt #952B2C Bold</code>、正文 <code>Times New Roman 10 pt</code></li>
-              <li>术语与参考文献：中医“肺/肾”不加 <code>s</code>、五类术语表、<code>(Note 1)</code> 置于标点前、参考文献 <code>8 pt</code>（中文文献英译 + 括号中文 + <code>Chinese.</code>）</li>
+              <li>页面与分栏：<code>21.59×28.57 cm</code>，首页标题/作者/灰底摘要（<code>#E6E7E8</code>、<code>9 pt</code>）通栏单栏，<code>Keywords:</code> 后连续分节切换<strong>双栏正文</strong>（栏距 <code>260 twips</code>）；单位与 <code>ORCID</code> 自动迁入首页脚注（<code>8 pt</code>）</li>
+              <li>字号层级：标题 <code>Arial 20 pt</code> 左对齐、中文副题名 <code>黑体 20 pt</code>、作者 <code>10.5 pt</code>、正文 <code>10 pt</code>（标题后首段顶格，后续段首行缩进 <code>10 pt</code>）、一级 <code>12 pt</code> &amp; 二级 <code>10 pt</code> 暗红 <code>#952B2C</code>、三级 <code>10 pt</code></li>
+              <li>图表与 <code>Notes</code>：图/表题 <code>Arial 8 pt</code>、表格 <code>9 pt</code> 三线表；<code>Notes</code> 标题 <code>12 pt #952B2C</code>、条目 <code>10 pt</code> 顶格</li>
+              <li>文末与参考文献：自动拆分软换行合并的声明段；声明标题 <code>Arial 9.5 pt #952B2C Bold</code>、正文 <code>10 pt</code> 顶格；参考文献 <code>8 pt</code> <strong>悬挂缩进 <code>18 pt</code></strong>（中文文献英译 + 括号中文 + <code>Chinese.</code>）</li>
             </ul>
           </div>
         </div>
@@ -193,14 +164,14 @@
   </main>
 
   <footer class="footer">
-    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传 · v2026.12.30-r7</p>
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传 · v2026.12.30-r8</p>
   </footer>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="rules.js?v=20261230r7"></script>
-  <script src="docx_engine.js?v=20261230r7"></script>
-  <script src="app.js?v=20261230r7"></script>
+  <script src="rules.js?v=20261230r8"></script>
+  <script src="docx_engine.js?v=20261230r8"></script>
+  <script src="app.js?v=20261230r8"></script>
 </body>
 </html>

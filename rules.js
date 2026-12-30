@@ -100,32 +100,38 @@
       headingAsciiFont: "Arial",
       bodyEastAsia: "宋体",
       bodySizePt: 10,          // PDF 实测 SabonLTStd-Roman 10 pt
-      bodyLineSpacing: 260,    // PDF 实测 12 pt 行距
+      bodyLineSpacing: 240,    // PDF 实测 12 pt 行距（单倍行距）
+      bodyIndentTwips: 200,    // PDF 实测后续正文段首行缩进 10 pt
       titleSizePt: 20,         // PDF 实测 20 pt
       titleJc: "left",
       zhSubtitleSizePt: 20,
       authorSizePt: 10.5,
       affilSizePt: 8,
       abstractSizePt: 9,
-      abstractShading: "F2F2F2",
+      abstractShading: "E6E7E8", // PDF 实测 #e6e7e8
       h1SizePt: 12,            // PDF 实测 12 pt 暗红
       h1Color: "952B2C",
-      h2SizePt: 10,
+      h2SizePt: 10,            // PDF 实测 10 pt 暗红
+      h2Color: "952B2C",
       h3SizePt: 10,
+      notesHeadingSizePt: 12,  // PDF 实测 Notes 12 pt 暗红
+      notesHeadingColor: "952B2C",
+      noteSizePt: 10,
       backHeadingSizePt: 9.5,  // PDF 实测 p11: HelveticaNeueLTStd-Hv 9.5 pt #952b2c
       backHeadingColor: "952B2C",
       backBodySizePt: 10,      // PDF 实测 p11: SabonLTStd-Roman 10 pt
-      captionSizePt: 8.5,
-      noteSizePt: 10,
-      refSizePt: 8,
-      footnoteSizePt: 8,
+      captionSizePt: 8,        // PDF 实测 Figure/Table 8 pt
+      tableCellSizePt: 9,      // PDF 实测 Table cell 9 pt
+      refSizePt: 8,            // PDF 实测 References 8 pt
+      refHangingTwips: 360,    // PDF 实测悬挂缩进 18 pt
+      footnoteSizePt: 8,       // PDF 实测首页左下角脚注 8 pt
       tableTopPt: 1.25,
       tableMidPt: 0.75,
       tableBottomPt: 1.25,
       cols: 2,
-      colSpace: 340,
+      colSpace: 260,
       pgSz: { w: 12240, h: 16200 }, // 21.59 x 28.57 cm
-      pgMar: { top: 1134, bottom: 1134, left: 1134, right: 1134, header: 680, footer: 680, gutter: 0 }
+      pgMar: { top: 1200, bottom: 1300, left: 1134, right: 1134, header: 680, footer: 720, gutter: 0 }
     }
   };
 
