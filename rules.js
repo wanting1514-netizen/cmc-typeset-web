@@ -18,7 +18,7 @@
     /\d+\.\d+/g,
     /\d{1,3}(?:,\d{3})+/g,
     /\b\d{1,2}:\d{2}\b/g,
-    /^\s*\d+(?:\.\d+)*\.\s+/g
+    /(?:^|[\s(（;；])\d+(?:\.\d+)*\.(?=\s)/g
   ];
 
   // 中文高频易混词与搭配提示（默认以批注提醒，避免误伤古文或特定语境）
@@ -52,31 +52,33 @@
     }
   ];
 
-  // 出版级版式参数
+  // 出版级版式参数（使用通用中文字体名，兼容 Windows/macOS Word 与 WPS）
   const SPECS = {
     zh: {
       name: "《中医药文化》（中文版）",
       asciiFont: "Times New Roman",
-      bodyEastAsia: "SimSun",
+      bodyEastAsia: "宋体",
       bodySizePt: 12,        // 小四
       bodyLineSpacing: 360,  // 1.5倍行距 (240 * 1.5)
       zhTitleSizePt: 16,     // 三号
       enTitleSizePt: 15,     // 小三
-      h1EastAsia: "SimHei",
+      h1EastAsia: "黑体",
       h1SizePt: 14,          // 四号
-      h2EastAsia: "KaiTi",
+      h2EastAsia: "楷体",
       h2SizePt: 12,          // 小四
-      h3EastAsia: "SimSun",
+      h3EastAsia: "宋体",
       h3SizePt: 12,          // 小四
       captionSizePt: 10.5,   // 五号
       tableTopPt: 1.25,
       tableMidPt: 0.75,
-      tableBottomPt: 1.25
+      tableBottomPt: 1.25,
+      pgSz: { w: 11906, h: 16838 }, // A4
+      pgMar: { top: 1247, bottom: 1247, left: 794, right: 794, header: 851, footer: 992, gutter: 0 }
     },
     en: {
       name: "Chinese Medicine and Culture (英文版)",
       asciiFont: "Times New Roman",
-      bodyEastAsia: "SimSun",
+      bodyEastAsia: "宋体",
       bodySizePt: 12,
       bodyLineSpacing: 360,
       titleSizePt: 16,
@@ -85,7 +87,9 @@
       h3SizePt: 12,
       tableTopPt: 1.25,
       tableMidPt: 0.75,
-      tableBottomPt: 1.25
+      tableBottomPt: 1.25,
+      pgSz: { w: 11906, h: 16838 }, // A4
+      pgMar: { top: 1440, bottom: 1440, left: 1797, right: 1797, header: 708, footer: 708, gutter: 0 }
     }
   };
 
