@@ -1550,8 +1550,14 @@
   function classifyEnParagraph(text, ctx) {
     const s = text.trim();
     if (!s) return "empty";
-    if (/^(?:\[|【)\s*Abstract\s*(?:\]|】)/i.test(s) || /^Abstract(?:\s|[：:.]|$)/i.test(s)) return "en_abstract";
-    if (/^(?:\[|【)\s*Keywords?\s*(?:\]|】)/i.test(s) || /^Keywords?(?:\s|[：:.]|$)/i.test(s)) return "en_keywords";
+    if (/^(?:\[|【)\s*Abstract\s*(?:\]|】)/i.test(s) || /^Abstract(?:\s|[：:.]|$)/i.test(s)) {
+      ctx.expectAbstractBody = /^(?:\[|【)?\s*Abstract\s*(?:\]|】)?\s*[:：.]?\s*$/i.test(s);
+      return "en_abstract";
+    }
+    if (/^(?:\[|【)\s*Keywords?\s*(?:\]|】)/i.test(s) || /^Keywords?(?:\s|[：:.]|$)/i.test(s)) {
+      ctx.expectAbstractBody = false;
+      return "en_keywords";
+    }
     if (/^(?:First\s+and\s+Corresponding|First|Corresponding)\s+author\s*[：:]/i.test(s)) return "en_author_meta";
     if (/^ORCID\s*[：:]/i.test(s)) return "en_author_meta";
     if (/^Figure\s+\d+/i.test(s) && s.length <= 900) return "en_figure_caption";
@@ -1566,9 +1572,22 @@
       return "en_back_heading";
     }
     if (/^Note\s+\d+\./i.test(s) || (ctx.inNotes && /^\d+\.\s+/.test(s))) return "en_note_item";
-    if (/^\d+\.\d+\.\d+\s+/.test(s) && s.length <= 120) return "h3";
-    if (/^\d+\.\d+\s+/.test(s) && s.length <= 120) return "h2";
-    if (/^\d+\.?\s+[A-Z]/.test(s) && s.split(/\s+/).length <= 18 && s.length <= 140) return "h1";
+    if (/^\d+\.\d+\.\d+\s+/.test(s) && s.length <= 120) {
+      ctx.expectAbstractBody = false;
+      return "h3";
+    }
+    if (/^\d+\.\d+\s+/.test(s) && s.length <= 120) {
+      ctx.expectAbstractBody = false;
+      return "h2";
+    }
+    if (/^\d+\.?\s+[A-Z]/.test(s) && s.split(/\s+/).length <= 18 && s.length <= 140) {
+      ctx.expectAbstractBody = false;
+      return "h1";
+    }
+    if (ctx.expectAbstractBody) {
+      ctx.expectAbstractBody = false;
+      return "en_abstract";
+    }
 
     if (!ctx.inBody) {
       if (!ctx.seenEnTitle && /[A-Za-z]/.test(s) && s.length <= 220) {
@@ -1927,9 +1946,20 @@
       }
       return null;
     };
-    const normalizeAcuCode = (code) => (/^EX-/i.test(code) ? code : code.replace(/[\s-]+/g, ""));
+    const normalizeAcuCode = (code) => {
+      if (/^EX-/i.test(code)) return code;
+      return code.replace(/[\s-]+/g, "").replace(/^([A-Z]+)0+(\d)$/, "$1$2");
+    };
+    const glossary = rules.EN_STANDARD_GLOSSARY || { books: {}, herbs: {}, formulas: {}, acupoints: {} };
+    const normTitleCompare = (str) =>
+      (str || "")
+        .toLowerCase()
+        .replace(/[\x27’‘`]/g, "'")
+        .replace(/^the\s+/, "")
+        .replace(/[^a-z0-9']+/g, " ")
+        .trim();
 
-    const clsCtx = { seenEnTitle: false, seenZhTitle: false, seenAbstract: false, inBody: false, inNotes: false };
+    const clsCtx = { seenEnTitle: false, seenZhTitle: false, seenAbstract: false, expectAbstractBody: false, inBody: false, inNotes: false };
     const seenTerms = new Map(); // normalizedKey -> { category, firstParaIdx, term }
     let inSkipBack = false;
 
@@ -2266,23 +2296,28 @@
             });
           }
         } else if (category === "book") {
-          const bmInner = inner.match(/([《〈][^》〉]+[》〉])([\s;；,，:：、·]*)(.*)/);
+          const bmInner = inner.match(/([《〈]([^》〉]+)[》〉])([\s;；,，:：、·]*)(.*)/);
           if (bmInner) {
             const cjkTitle = bmInner[1];
-            const sep = bmInner[2];
-            const afterMark = bmInner[3].trim();
+            const cjkTitleBare = bmInner[2].trim();
+            const sep = bmInner[3];
+            const afterMark = bmInner[4].trim();
             const cjkLen = countCjk(cjkTitle);
             const fixedTerm = fixMergedPinyin(cleanTerm, cjkLen);
+            const gBook = glossary.books ? glossary.books[cjkTitleBare] : null;
             if (!/[A-Za-z]{2,}/.test(afterMark)) {
+              const suggestTitle = gBook ? `${gBook.pinyin} (${cjkTitle} ${gBook.en})` : `${fixedTerm} (${cjkTitle} English title)`;
               addIssue({
                 category: "term",
                 action: "comment",
                 paraIdx: pIdx,
                 found: rawText.slice(termStart, parenEnd),
-                suggest: `${fixedTerm} (${cjkTitle} English title)`,
+                suggest: suggestTitle,
                 before: sn.before,
                 after: sn.after,
-                message: "英文刊书名规范：正文首次出现须为 pinyin (《中文》 English title)，请补充英文译名。"
+                message: gBook
+                  ? `英文刊书名规范：正文首次出现须为 pinyin (《中文》 English title)；本刊已刊常用标准译名为 “${suggestTitle}”。`
+                  : "英文刊书名规范：正文首次出现须为 pinyin (《中文》 English title)，请补充英文译名。"
               });
             } else {
               const badSep = /[;；,，:：、]/.test(sep);
@@ -2307,6 +2342,18 @@
                   message: `英文刊书名规范：${reasons.join("；")}（例：Huang Di Nei Jing (《黄帝内经》 The Yellow Emperor's Inner Classic)）。`
                 });
               }
+              if (gBook && normTitleCompare(afterMark) !== normTitleCompare(gBook.en)) {
+                addIssue({
+                  category: "term",
+                  action: "comment",
+                  paraIdx: pIdx,
+                  found: afterMark,
+                  suggest: `${gBook.pinyin} (${cjkTitle} ${gBook.en})`,
+                  before: sn.before,
+                  after: sn.after,
+                  message: `标准译名参考：本刊已刊常用译名为 “${gBook.pinyin} (${cjkTitle} ${gBook.en})”，请核对是否需统一（不自动替换）。`
+                });
+              }
             }
           }
         } else if (category === "herb") {
@@ -2315,6 +2362,7 @@
             const cjkPart = hm[1];
             const sep = hm[2];
             let latinPart = hm[3].trim();
+            const gHerb = glossary.herbs ? glossary.herbs[cjkPart] : null;
             const nar = narrowTermToPinyin(cleanTerm, termStart, cjkPart.length);
             const effTerm = nar.term;
             const effStart = nar.start;
@@ -2355,7 +2403,7 @@
                 action: "comment",
                 paraIdx: pIdx,
                 found: effTerm,
-                suggest: "逐字分写拼音并首字母大写",
+                suggest: gHerb ? `${gHerb.pinyin} (${cjkPart} ${gHerb.latin})` : "逐字分写拼音并首字母大写",
                 before: sn.before,
                 after: sn.after,
                 message: `英文刊药材规范：“${effTerm}”对应 ${cjkPart.length} 个汉字，请核对是否应逐字分写拼音并首字母大写（例：Fan Xie Ye）。`
@@ -2367,13 +2415,28 @@
                 action: "comment",
                 paraIdx: pIdx,
                 found: hm[3].trim(),
-                suggest: "药典拉丁名（如 Folium Sennae / Herba Ephedrae / Rhizoma Pinelliae）",
+                suggest: gHerb ? `${gHerb.pinyin} (${cjkPart} ${gHerb.latin})` : "药典拉丁名（如 Folium Sennae / Herba Ephedrae / Rhizoma Pinelliae）",
                 before: sn.before,
                 after: sn.after,
-                message: "英文刊药材规范：PAP_格式.docx 要求使用药典拉丁名（如 Folium Sennae、Herba Ephedrae、Rhizoma Pinelliae），当前为植物学二名法，请确认。"
+                message: gHerb
+                  ? `英文刊药材规范：当前为植物学二名法，本刊/《中国药典》标准拉丁名为 “${gHerb.pinyin} (${cjkPart} ${gHerb.latin})”，请确认。`
+                  : "英文刊药材规范：PAP_格式.docx 要求使用药典拉丁名（如 Folium Sennae、Herba Ephedrae、Rhizoma Pinelliae），当前为植物学二名法，请确认。"
+              });
+            } else if (gHerb && normTitleCompare(latinPart) !== normTitleCompare(gHerb.latin)) {
+              addIssue({
+                category: "term",
+                action: "comment",
+                paraIdx: pIdx,
+                found: latinPart,
+                suggest: `${gHerb.pinyin} (${cjkPart} ${gHerb.latin})`,
+                before: sn.before,
+                after: sn.after,
+                message: `药典标准译名参考：“${cjkPart}”在本刊/《中国药典》常用标准写法为 “${gHerb.pinyin} (${cjkPart} ${gHerb.latin})”，请核对（不自动替换）。`
               });
             }
           } else {
+            const cjkOnly = (inner.match(/^[\u4e00-\u9fff]+$/) || [""])[0];
+            const gHerb = cjkOnly && glossary.herbs ? glossary.herbs[cjkOnly] : null;
             const withoutCjk = inner.replace(/[\u4e00-\u9fff]+/g, "").trim();
             if (!LATIN_HERB_RE.test(withoutCjk)) {
               addIssue({
@@ -2381,10 +2444,12 @@
                 action: "comment",
                 paraIdx: pIdx,
                 found: rawText.slice(termStart, parenEnd),
-                suggest: `${cleanTerm} (中文 Latin)`,
+                suggest: gHerb ? `${gHerb.pinyin} (${cjkOnly} ${gHerb.latin})` : `${cleanTerm} (中文 Latin)`,
                 before: sn.before,
                 after: sn.after,
-                message: "英文刊药材规范：正文首次出现须为 pinyin (中文 Latin)，如 Fan Xie Ye (番泻叶 Folium Sennae)。"
+                message: gHerb
+                  ? `英文刊药材规范：正文首次出现须为 pinyin (中文 Latin)，标准写法参考 “${gHerb.pinyin} (${cjkOnly} ${gHerb.latin})”。`
+                  : "英文刊药材规范：正文首次出现须为 pinyin (中文 Latin)，如 Fan Xie Ye (番泻叶 Folium Sennae)。"
               });
             }
           }
@@ -2394,6 +2459,7 @@
             const cjkPart = fm[1];
             const sep = fm[2];
             const engPart = fm[3].trim();
+            const gForm = glossary.formulas ? glossary.formulas[cjkPart] : null;
             const fixedTerm = fixMergedPinyin(cleanTerm, cjkPart.length);
             const badPinyin = fixedTerm !== cleanTerm;
             const badSep = /[;；,，:：、]/.test(sep);
@@ -2417,7 +2483,21 @@
                 message: `英文刊方剂规范：${reasons.join("；")}（官方示例：Zhi Gan Cao Tang (炙甘草汤 Honey-fried Licorice Decoction)）。`
               });
             }
+            if (gForm && normTitleCompare(engPart) !== normTitleCompare(gForm.en)) {
+              addIssue({
+                category: "term",
+                action: "comment",
+                paraIdx: pIdx,
+                found: engPart,
+                suggest: `${gForm.pinyin} (${cjkPart} ${gForm.en})`,
+                before: sn.before,
+                after: sn.after,
+                message: `标准译名参考：方剂“${cjkPart}”常用译名为 “${gForm.pinyin} (${cjkPart} ${gForm.en})”，请核对（不自动替换）。`
+              });
+            }
           } else {
+            const cjkOnly = (inner.match(/^[\u4e00-\u9fff]+$/) || [""])[0];
+            const gForm = cjkOnly && glossary.formulas ? glossary.formulas[cjkOnly] : null;
             const withoutCjk = inner.replace(/[\u4e00-\u9fff]+/g, "").trim();
             if (!/[A-Za-z]{2,}/.test(withoutCjk)) {
               addIssue({
@@ -2425,30 +2505,48 @@
                 action: "comment",
                 paraIdx: pIdx,
                 found: rawText.slice(termStart, parenEnd),
-                suggest: `${cleanTerm} (中文 English)`,
+                suggest: gForm ? `${gForm.pinyin} (${cjkOnly} ${gForm.en})` : `${cleanTerm} (中文 English)`,
                 before: sn.before,
                 after: sn.after,
-                message: "英文刊方剂规范：正文首次出现须为 pinyin (中文 English)，如 Zhi Gan Cao Tang (炙甘草汤 Honey-fried Licorice Decoction)。"
+                message: gForm
+                  ? `英文刊方剂规范：正文首次出现须为 pinyin (中文 English)，常用译名参考 “${gForm.pinyin} (${cjkOnly} ${gForm.en})”。`
+                  : "英文刊方剂规范：正文首次出现须为 pinyin (中文 English)，如 Zhi Gan Cao Tang (炙甘草汤 Honey-fried Licorice Decoction)。"
               });
             }
           }
         } else if (category === "name_or_term" && !hasYears) {
-          // 仅去除中文术语与英译之间的非法分号/逗号（如 Ben Cao (本草; materia medica)），绝不拆分人名或穴位
-          const tm = inner.match(/^([\u4e00-\u9fff]+)([;；,，:：、]\s*)([A-Za-z].+)$/);
-          if (tm) {
-            const suggest = ` (${tm[1]} ${tm[3].trim()})`;
+          // 已知中药仅写 (半夏) 缺拉丁名时（排除“制半夏/清半夏”等不在原始药名表内的炮制品），提醒补全
+          const cjkOnly = (inner.match(/^[\u4e00-\u9fff]+$/) || [""])[0];
+          const gHerbOnly = cjkOnly && glossary.herbs ? glossary.herbs[cjkOnly] : null;
+          if (gHerbOnly) {
             addIssue({
               category: "term",
-              action: "revise",
+              action: "comment",
               paraIdx: pIdx,
-              start: parenStart,
-              end: parenEnd,
-              found: rawText.slice(parenStart, parenEnd),
-              suggest,
+              found: rawText.slice(termStart, parenEnd),
+              suggest: `${gHerbOnly.pinyin} (${cjkOnly} ${gHerbOnly.latin})`,
               before: sn.before,
               after: sn.after,
-              message: `英文刊术语规范：括号内中文与英译之间应使用单个空格，不加“${tm[2].trim()}”。`
+              message: `英文刊药材规范：药材“${cjkOnly}”正文首次出现建议补齐药典拉丁名 “${gHerbOnly.pinyin} (${cjkOnly} ${gHerbOnly.latin})”。`
             });
+          } else {
+            // 仅去除中文术语与英译之间的非法分号/逗号（如 Ben Cao (本草; materia medica)），绝不拆分人名或穴位
+            const tm = inner.match(/^([\u4e00-\u9fff]+)([;；,，:：、]\s*)([A-Za-z].+)$/);
+            if (tm) {
+              const suggest = ` (${tm[1]} ${tm[3].trim()})`;
+              addIssue({
+                category: "term",
+                action: "revise",
+                paraIdx: pIdx,
+                start: parenStart,
+                end: parenEnd,
+                found: rawText.slice(parenStart, parenEnd),
+                suggest,
+                before: sn.before,
+                after: sn.after,
+                message: `英文刊术语规范：括号内中文与英译之间应使用单个空格，不加“${tm[2].trim()}”。`
+              });
+            }
           }
         }
       }
@@ -2467,7 +2565,7 @@
     const SKIP_TYPES = new Set(["empty", "en_author", "en_affil", "en_author_meta", "zh_subtitle", "en_back_heading", "en_notes_heading"]);
     const BACK_SKIP_RE = /^(Funding|Ethical approval|Author contributions?|Declaration of generative AI.*|Conflicts? of interest|Acknowledgments?|References?)\s*$/i;
 
-    const clsCtx = { seenEnTitle: false, seenZhTitle: false, seenAbstract: false, inBody: false, inNotes: false };
+    const clsCtx = { seenEnTitle: false, seenZhTitle: false, seenAbstract: false, expectAbstractBody: false, inBody: false, inNotes: false };
     let inSkipBack = false;
 
     const noteCites = [];     // { num, paraIdx, snippet }
@@ -4299,6 +4397,7 @@
         seenEnTitle: false,
         seenZhTitle: false,
         seenAbstract: false,
+        expectAbstractBody: false,
         inBody: false,
         afterHeading: false,
         inNotes: false,
