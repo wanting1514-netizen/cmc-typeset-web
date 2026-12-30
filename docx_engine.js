@@ -1898,17 +1898,107 @@
     };
   }
 
+  function extractFootnoteEntries(zip) {
+    const entry = zip.file("word/footnotes.xml");
+    if (!entry) return Promise.resolve([]);
+    return entry.async("string").then((xmlStr) => {
+      try {
+        const doc = parseXml(xmlStr);
+        const fns = doc.getElementsByTagNameNS(W_NS, "footnote");
+        const out = [];
+        for (let i = 0; i < fns.length; i++) {
+          const fn = fns[i];
+          const type = fn.getAttributeNS(W_NS, "type") || fn.getAttribute("w:type") || "";
+          if (type === "separator" || type === "continuationSeparator") continue;
+          const id = fn.getAttributeNS(W_NS, "id") || fn.getAttribute("w:id") || String(i);
+          const ps = fn.getElementsByTagNameNS(W_NS, "p");
+          for (let pi = 0; pi < ps.length; pi++) {
+            const tNodes = ps[pi].getElementsByTagNameNS(W_NS, "t");
+            const parts = [];
+            for (let ti = 0; ti < tNodes.length; ti++) {
+              // 跳过已删除文本
+              let cur = tNodes[ti].parentNode;
+              let inDel = false;
+              while (cur && cur !== ps[pi]) {
+                if (cur.namespaceURI === W_NS && cur.localName === "del") {
+                  inDel = true;
+                  break;
+                }
+                cur = cur.parentNode;
+              }
+              if (!inDel) parts.push(tNodes[ti].textContent || "");
+            }
+            const text = parts.join("").trim();
+            if (text) out.push({ id, pIdxInFn: pi, text });
+          }
+        }
+        return out;
+      } catch (_) {
+        return [];
+      }
+    });
+  }
+
+  function scanFootnotesZh(fnEntries, addIssue) {
+    if (!fnEntries.length) return;
+    const VERBOSE_BIO_RE = /(?:研究方向|联系方式|电话|手机|邮编|医学博士|博士后|硕士|[，,]\s*[男女]\s*[，,])/;
+    const hasStandardAuthorLines = fnEntries.some(
+      (e) =>
+        /^\s*[［\[]?\s*(?:第一作者|通信作者|通讯作者)\s*[］\]]?/.test(e.text) &&
+        /ORCID/i.test(e.text) &&
+        !VERBOSE_BIO_RE.test(e.text)
+    );
+    for (const entry of fnEntries) {
+      if (!VERBOSE_BIO_RE.test(entry.text)) continue;
+      const isAuthorBio = /^\s*[［\[]?\s*(?:作者简介|第一作者|通信作者|通讯作者)/.test(entry.text);
+      if (!isAuthorBio && !hasStandardAuthorLines) continue;
+      if (hasStandardAuthorLines && !/ORCID/i.test(entry.text)) {
+        addIssue({
+          category: "meta",
+          action: "revise",
+          target: "footnote",
+          fnId: entry.id,
+          fnParaIdx: entry.pIdxInFn,
+          paraIdx: 0,
+          start: null,
+          end: null,
+          found: entry.text.slice(0, 60) + (entry.text.length > 60 ? "…" : ""),
+          suggest: "",
+          before: "",
+          after: "",
+          message:
+            "《中医药文化》首页脚注只保留[基金项目]、[第一作者]/[通信作者]（姓名、ORCID、职称、E-mail），不写性别、学历、研究方向、地址、邮编、电话（模板注明：其余作者信息请于投稿系统内详细填写）；已用修订模式删除冗余作者简介。"
+        });
+      } else {
+        addIssue({
+          category: "meta",
+          action: "comment",
+          paraIdx: 0,
+          start: null,
+          end: null,
+          found: entry.text.slice(0, 48) + (entry.text.length > 48 ? "…" : ""),
+          suggest: "[第一作者]/[通信作者] 姓名（ORCID:XXXX），职称；E-mail: XXXX",
+          before: "",
+          after: "",
+          message:
+            "首页脚注包含多余个人简介字段（性别/学历/研究方向/联系方式/邮编/电话），请按模板精简为：姓名（ORCID），职称；E-mail（其余信息填于投稿系统）。"
+        });
+      }
+    }
+  }
+
   async function analyzeDocx(arrayBuffer, edition, options) {
     const zip = await JSZip.loadAsync(arrayBuffer);
     const docEntry = zip.file("word/document.xml");
     if (!docEntry) {
       throw new Error("未找到 word/document.xml，请确认这是有效的 .docx 文件。");
     }
-    const [xmlStr, footnotesText, endnotesText, endnoteEntries] = await Promise.all([
+    const [xmlStr, footnotesText, endnotesText, endnoteEntries, fnEntries] = await Promise.all([
       docEntry.async("string"),
       extractXmlText(zip, "word/footnotes.xml"),
       extractXmlText(zip, "word/endnotes.xml"),
-      extractEndnoteEntries(zip)
+      extractEndnoteEntries(zip),
+      extractFootnoteEntries(zip)
     ]);
     const xmlDoc = parseXml(xmlStr);
     const body = wFirst(xmlDoc.documentElement, "body");
@@ -1974,6 +2064,11 @@
       } else {
         scanReferencesEnglish(refEntries, lastBodyParaIdx, addIssue);
       }
+    }
+
+    // 首页脚注审计（中文版：识别冗余/冗长作者简介）
+    if (options.meta && edition === "zh") {
+      scanFootnotesZh(fnEntries, addIssue);
     }
 
     const stats = options.meta
@@ -2288,6 +2383,7 @@
     const comByPara = new Map();
 
     for (const it of active) {
+      if (it.target === "footnote") continue;
       if (it.action === "revise" && it.start !== null && it.end !== null) {
         if (!revByPara.has(it.paraIdx)) revByPara.set(it.paraIdx, []);
         revByPara.get(it.paraIdx).push(it);
@@ -2752,6 +2848,78 @@
       for (const [heading, line] of missingBlocks) {
         body.insertBefore(makeEnPara(heading, true), enBefore);
         body.insertBefore(makeEnPara(line, false), enBefore);
+      }
+    }
+
+    // 2.9 规范化并清理 word/footnotes.xml 中的冗余作者简介（原生 <w:del> 修订模式）
+    if (edition === "zh" && zip.file("word/footnotes.xml")) {
+      const fnDelItems = active.filter((it) => it.target === "footnote" && it.action === "revise");
+      if (options.format || fnDelItems.length > 0) {
+        const fnDoc = parseXml(await zip.file("word/footnotes.xml").async("string"));
+        const fns = fnDoc.getElementsByTagNameNS(W_NS, "footnote");
+        const delKeySet = new Set(fnDelItems.map((it) => `${it.fnId}:${it.fnParaIdx}`));
+        for (let fi = 0; fi < fns.length; fi++) {
+          const fnEl = fns[fi];
+          const type = fnEl.getAttributeNS(W_NS, "type") || fnEl.getAttribute("w:type") || "";
+          if (type === "separator" || type === "continuationSeparator") continue;
+          const fid = fnEl.getAttributeNS(W_NS, "id") || fnEl.getAttribute("w:id") || String(fi);
+          const ps = fnEl.getElementsByTagNameNS(W_NS, "p");
+          for (let pi = 0; pi < ps.length; pi++) {
+            const pEl = ps[pi];
+            // 统一脚注排版：小五 (9pt) 宋体 + Times New Roman，关闭网格对齐，单倍行距
+            if (options.format) {
+              setParaStyle(fnDoc, pEl, { lineSpacing: 240, firstLineChars: 0 });
+              const runs = wChildren(pEl, "r");
+              for (const r of runs) {
+                if (r.getElementsByTagNameNS(W_NS, "footnoteRef").length > 0) continue;
+                const rPr = getOrCreateChild(fnDoc, r, "rPr", true);
+                setRunStyle(
+                  fnDoc,
+                  rPr,
+                  { asciiFont: "Times New Roman", eastAsiaFont: "宋体", sizePt: 9 },
+                  isSymbolOrEmojiRun(r)
+                );
+              }
+            }
+            // 将冗余作者简介段以原生 <w:del> 修订删除（保留 footnoteRef 引用 run）
+            if (delKeySet.has(`${fid}:${pi}`)) {
+              const pPr = wFirst(pEl, "pPr");
+              const keptNodes = [];
+              const runsToDel = [];
+              for (let ci = 0; ci < pEl.childNodes.length; ci++) {
+                const child = pEl.childNodes[ci];
+                if (child === pPr) continue;
+                if (
+                  child.nodeType === 1 &&
+                  child.namespaceURI === W_NS &&
+                  child.localName === "r" &&
+                  child.getElementsByTagNameNS(W_NS, "footnoteRef").length === 0
+                ) {
+                  const tNodes = child.getElementsByTagNameNS(W_NS, "t");
+                  let rt = "";
+                  for (let ti = 0; ti < tNodes.length; ti++) rt += tNodes[ti].textContent || "";
+                  if (rt) {
+                    runsToDel.push({
+                      text: rt,
+                      rPr: wFirst(child, "rPr") ? wFirst(child, "rPr").cloneNode(true) : null
+                    });
+                  }
+                } else {
+                  keptNodes.push(child);
+                }
+              }
+              if (runsToDel.length) {
+                while (pEl.firstChild) pEl.removeChild(pEl.firstChild);
+                if (pPr) pEl.appendChild(pPr);
+                for (const kn of keptNodes) pEl.appendChild(kn);
+                for (const rd of runsToDel) {
+                  appendDel(fnDoc, pEl, rd.text, revId++, author, dateIso, rd.rPr);
+                }
+              }
+            }
+          }
+        }
+        zip.file("word/footnotes.xml", serializeXml(fnDoc));
       }
     }
 

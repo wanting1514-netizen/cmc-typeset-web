@@ -73,7 +73,7 @@
       tableMidPt: 0.75,
       tableBottomPt: 1.25,
       pgSz: { w: 11906, h: 16838 }, // A4
-      pgMar: { top: 1247, bottom: 1247, left: 794, right: 794, header: 851, footer: 992, gutter: 0 }
+      pgMar: { top: 1440, bottom: 1440, left: 1800, right: 1800, header: 851, footer: 992, gutter: 0 }
     },
     en: {
       name: "Chinese Medicine and Culture (英文版)",
@@ -89,7 +89,7 @@
       tableMidPt: 0.75,
       tableBottomPt: 1.25,
       pgSz: { w: 11906, h: 16838 }, // A4
-      pgMar: { top: 1440, bottom: 1440, left: 1797, right: 1797, header: 708, footer: 708, gutter: 0 }
+      pgMar: { top: 1440, bottom: 1440, left: 1800, right: 1800, header: 851, footer: 992, gutter: 0 }
     }
   };
 
