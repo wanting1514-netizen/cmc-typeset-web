@@ -263,13 +263,14 @@ code {
   align-items: flex-start;
   gap: 9px;
   font-size: 13.5px;
-  cursor: pointer;
+  cursor: default;
 }
 
-.opt-item input {
-  margin-top: 4px;
-  accent-color: var(--accent);
+.opt-check {
+  color: var(--ok);
+  font-weight: 700;
   flex-shrink: 0;
+  line-height: 1.45;
 }
 
 .workspace {
@@ -454,15 +455,7 @@ code {
   border-radius: 10px;
   padding: 11px 14px;
   background: #fff;
-  display: grid;
-  grid-template-columns: 22px 1fr;
-  gap: 10px;
-  align-items: flex-start;
-}
-
-.issue-item input[type="checkbox"] {
-  margin-top: 4px;
-  accent-color: var(--accent);
+  display: block;
 }
 
 .issue-head {

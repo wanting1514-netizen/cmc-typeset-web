@@ -33,13 +33,13 @@
 
   function getOptions() {
     return {
-      galley: $("optGalley") ? $("optGalley").checked : true,
-      format: $("optFormat").checked,
-      punct: $("optPunct").checked,
-      words: $("optWords").checked,
-      meta: $("optMeta").checked,
-      refs: $("optRefs") ? $("optRefs").checked : true,
-      comments: $("optComments").checked
+      galley: true,
+      format: true,
+      punct: true,
+      words: true,
+      meta: true,
+      refs: true,
+      comments: true
     };
   }
 
@@ -63,9 +63,8 @@
   }
 
   function updateStats() {
-    const active = state.issues.filter((it) => it.enabled);
-    const revCount = active.filter((it) => it.action === "revise").length;
-    const comCount = active.filter((it) => it.action === "comment").length;
+    const revCount = state.issues.filter((it) => it.action === "revise").length;
+    const comCount = state.issues.filter((it) => it.action === "comment").length;
     const galleyCount = state.issues.filter((it) => (it.stage || (it.category === "meta" ? "layout" : "galley")) === "galley").length;
     const layoutCount = state.issues.length - galleyCount;
     const sev = { CRITICAL: 0, MAJOR: 0, MINOR: 0, STYLE: 0 };
@@ -110,37 +109,60 @@
             ? `<div class="issue-diff">${escapeHtml(it.before)}<del>${escapeHtml(it.found)}</del><ins>${escapeHtml(it.suggest)}</ins>${escapeHtml(it.after)}</div>`
             : `<div class="issue-diff">${escapeHtml(it.before)}<strong>${escapeHtml(it.found)}</strong>${escapeHtml(it.after)} → 建议：${escapeHtml(it.suggest)}</div>`;
         return `
-          <label class="issue-item">
-            <input type="checkbox" data-id="${it.id}" ${it.enabled ? "checked" : ""} />
-            <div>
-              <div class="issue-head">
-                <span class="issue-id">[#${it.id}]</span>
-                <span class="badge ${sevCls}">${sev}</span>
-                <span class="badge ${stageCls}">${stageText}</span>
-                <span class="badge ${badgeCls}">${badgeText}</span>
-                <span class="badge badge-cat">${categoryLabel(it.category)}</span>
-                <span class="issue-loc">${escapeHtml(it.locLabel || `第 ${it.paraIdx + 1} 段`)}</span>
-              </div>
-              <p class="issue-msg">${escapeHtml(it.message)}</p>
-              ${diffHtml}
+          <div class="issue-item">
+            <div class="issue-head">
+              <span class="issue-id">[#${it.id}]</span>
+              <span class="badge ${sevCls}">${sev}</span>
+              <span class="badge ${stageCls}">${stageText}</span>
+              <span class="badge ${badgeCls}">${badgeText}</span>
+              <span class="badge badge-cat">${categoryLabel(it.category)}</span>
+              <span class="issue-loc">${escapeHtml(it.locLabel || `第 ${it.paraIdx + 1} 段`)}</span>
             </div>
-          </label>
+            <p class="issue-msg">${escapeHtml(it.message)}</p>
+            ${diffHtml}
+          </div>
         `;
       })
       .join("");
 
-    container.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
-      cb.addEventListener("change", (e) => {
-        const id = Number(e.target.dataset.id);
-        const item = state.issues.find((x) => x.id === id);
-        if (item) {
-          item.enabled = e.target.checked;
-          updateStats();
-        }
-      });
-    });
-
     updateStats();
+  }
+
+  async function downloadRevisedDocx(isAuto) {
+    if (!state.arrayBuffer || !state.file) return;
+    const btn = $("btnDownloadDocx");
+    try {
+      state.issues.forEach((it) => {
+        it.enabled = true;
+      });
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "正在生成 Word…";
+      }
+      const blob = await window.CMC_ENGINE.buildRevisedDocx(
+        state.arrayBuffer.slice(0),
+        state.edition,
+        state.issues,
+        getOptions()
+      );
+      const suffix = state.edition === "zh" ? "_中文版排版修订版.docx" : "_英文版排版修订版.docx";
+      const outName = state.file.name.replace(/\.docx$/i, "") + suffix;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = outName;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(isAuto ? `已自动生成并下载：${outName}` : `已下载：${outName}`);
+    } catch (err) {
+      console.error(err);
+      showToast("生成失败：" + (err.message || err));
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "再次下载修订与批注 Word";
+      }
+    }
   }
 
   async function runAnalysis() {
@@ -153,12 +175,15 @@
         opts
       );
       state.issues = res.issues;
+      state.issues.forEach((it) => {
+        it.enabled = true;
+      });
       state.stats = res.stats;
       $("fileName").textContent = state.file.name;
       $("wordCount").textContent = `约 ${res.stats.totalWords} 字 · ${res.stats.paragraphCount} 段`;
       $("workspace").classList.remove("hidden");
       renderIssues();
-      showToast(`本地分析完成：检出 ${res.issues.length} 项`);
+      await downloadRevisedDocx(true);
     } catch (err) {
       console.error(err);
       showToast("解析失败：" + (err.message || err));
@@ -239,34 +264,7 @@
     });
   }
 
-  // 全选 / 全不选 / 仅 CRITICAL+MAJOR / 取消 STYLE
-  $("btnSelectAll").addEventListener("click", () => {
-    filteredIssues().forEach((it) => (it.enabled = true));
-    renderIssues();
-  });
-  $("btnSelectNone").addEventListener("click", () => {
-    filteredIssues().forEach((it) => (it.enabled = false));
-    renderIssues();
-  });
-  if ($("btnSelectCritMajor")) {
-    $("btnSelectCritMajor").addEventListener("click", () => {
-      state.issues.forEach((it) => {
-        const s = it.severity || "MINOR";
-        it.enabled = s === "CRITICAL" || s === "MAJOR";
-      });
-      renderIssues();
-      showToast("已仅勾选 CRITICAL 与 MAJOR 项");
-    });
-  }
-  if ($("btnUncheckStyle")) {
-    $("btnUncheckStyle").addEventListener("click", () => {
-      state.issues.forEach((it) => {
-        if ((it.severity || "MINOR") === "STYLE") it.enabled = false;
-      });
-      renderIssues();
-      showToast("已取消全部 STYLE 建议项");
-    });
-  }
+  // （已取消网页端勾选环节，所有检出项全量自动写入 Word 修订模式与批注）
 
   // 全量知识库纯本地实时检索
   (function initKbBrowser() {
@@ -331,9 +329,6 @@
     renderKb();
   })();
 
-  // 重新检查
-  $("btnReanalyze").addEventListener("click", runAnalysis);
-
   // 导出 JSON 报告
   $("btnExportJson").addEventListener("click", () => {
     if (!state.file) return;
@@ -355,35 +350,6 @@
     URL.revokeObjectURL(url);
   });
 
-  // 下载带修订模式的 Word
-  $("btnDownloadDocx").addEventListener("click", async () => {
-    if (!state.arrayBuffer || !state.file) return;
-    try {
-      const btn = $("btnDownloadDocx");
-      btn.disabled = true;
-      btn.textContent = "正在生成 Word…";
-      const blob = await window.CMC_ENGINE.buildRevisedDocx(
-        state.arrayBuffer.slice(0),
-        state.edition,
-        state.issues,
-        getOptions()
-      );
-      const suffix = state.edition === "zh" ? "_中文版排版修订版.docx" : "_英文版排版修订版.docx";
-      const outName = state.file.name.replace(/\.docx$/i, "") + suffix;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = outName;
-      a.click();
-      URL.revokeObjectURL(url);
-      showToast(`已生成：${outName}`);
-    } catch (err) {
-      console.error(err);
-      showToast("生成失败：" + (err.message || err));
-    } finally {
-      const btn = $("btnDownloadDocx");
-      btn.disabled = false;
-      btn.textContent = "下载带修订模式的 Word";
-    }
-  });
+  // 再次下载带修订与批注的 Word
+  $("btnDownloadDocx").addEventListener("click", () => downloadRevisedDocx(false));
 })();

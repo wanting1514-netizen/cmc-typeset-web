@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
-  <link rel="stylesheet" href="styles.css?v=20261231r20" />
+  <link rel="stylesheet" href="styles.css?v=20261231r21" />
 </head>
 <body>
   <header class="topbar">
@@ -46,39 +46,39 @@
         <input id="fileInput" type="file" accept=".docx" hidden />
         <div class="drop-icon" aria-hidden="true">DOCX</div>
         <p class="drop-title">点击选择或将 <code>.docx</code> 稿件拖入此处</p>
-        <p class="drop-hint">仅支持 .docx 格式（原文件不会被修改，结果将作为新文件下载）</p>
+        <p class="drop-hint">仅支持 .docx 格式（拖入即自动审校、排版并下载带修订与批注的新 Word，原文件不会被修改）</p>
       </div>
 
       <div class="options-panel">
-        <h3>本次执行项目</h3>
-        <label class="opt-item">
-          <input type="checkbox" id="optGalley" checked />
+        <h3>自动执行项目（全量开启 · 无需勾选）</h3>
+        <div class="opt-item">
+          <span class="opt-check" aria-hidden="true">✓</span>
           <span><strong>① 清样全面审校</strong>（连写拼音全文统一、倒序拉丁名、英美拼写、重复词、标点间距、标题/引文编号与占位符核查）</span>
-        </label>
-        <label class="opt-item">
-          <input type="checkbox" id="optFormat" checked />
+        </div>
+        <div class="opt-item">
+          <span class="opt-check" aria-hidden="true">✓</span>
           <span><strong>② 套用终稿单栏版式</strong>（期刊字体、字号、行距与三线表边框，中文 A4 宋体五号 1.5 倍行距 / 英文 A4 TNR 12 pt 1.5 倍行距）</span>
-        </label>
-        <label class="opt-item">
-          <input type="checkbox" id="optPunct" checked />
+        </div>
+        <div class="opt-item">
+          <span class="opt-check" aria-hidden="true">✓</span>
           <span>GB/T 15834 标点与全角/半角修订（保护 URL、DOI、小数、千分位与英文段）</span>
-        </label>
-        <label class="opt-item">
-          <input type="checkbox" id="optWords" checked />
+        </div>
+        <div class="opt-item">
+          <span class="opt-check" aria-hidden="true">✓</span>
           <span>易混词、搭配规则与中医药术语检查（英文五类术语三语境/脏腑单复数自动修订与批注）</span>
-        </label>
-        <label class="opt-item">
-          <input type="checkbox" id="optMeta" checked />
+        </div>
+        <div class="opt-item">
+          <span class="opt-check" aria-hidden="true">✓</span>
           <span>必备结构与元数据体检（ORCID 校验、中图分类号、GenAI 声明、引言/结语、图表/Note 交叉核对）</span>
-        </label>
-        <label class="opt-item">
-          <input type="checkbox" id="optRefs" checked />
+        </div>
+        <div class="opt-item">
+          <span class="opt-check" aria-hidden="true">✓</span>
           <span>参考文献核对（中文 GB/T 7714-2025 与英文 11 类格式自动修订、尾注、标点）</span>
-        </label>
-        <label class="opt-item">
-          <input type="checkbox" id="optComments" checked />
+        </div>
+        <div class="opt-item">
+          <span class="opt-check" aria-hidden="true">✓</span>
           <span>将所有提示与待作者补填项写入 Word 批注（<code>&lt;w:comment&gt;</code>）</span>
-        </label>
+        </div>
       </div>
     </section>
 
@@ -89,9 +89,8 @@
           <span class="meta-pill" id="wordCount">—</span>
         </div>
         <div class="actions">
-          <button type="button" class="btn btn-ghost" id="btnReanalyze">重新检查</button>
           <button type="button" class="btn btn-ghost" id="btnExportJson">导出检查报告 (JSON)</button>
-          <button type="button" class="btn btn-primary" id="btnDownloadDocx">下载带修订模式的 Word</button>
+          <button type="button" class="btn btn-primary" id="btnDownloadDocx">再次下载修订与批注 Word</button>
         </div>
       </div>
 
@@ -101,14 +100,14 @@
           <span>清样审校检出 <strong id="statGalley">0</strong> 项</span>
         </div>
         <span class="wf-arrow" aria-hidden="true">→</span>
-        <div class="wf-step">
+        <div class="wf-step active">
           <span class="wf-num">2</span>
           <span>终稿版式与结构 <strong id="statLayout">0</strong> 项</span>
         </div>
         <span class="wf-arrow" aria-hidden="true">→</span>
-        <div class="wf-step">
+        <div class="wf-step active">
           <span class="wf-num">3</span>
-          <span>勾选确认并下载原生修订 Word</span>
+          <span>全量写入修订与批注并自动导出 Word</span>
         </div>
       </div>
 
@@ -119,11 +118,11 @@
         </div>
         <div class="stat-card accent-revise">
           <span class="stat-num" id="statRevise">0</span>
-          <span class="stat-label">将写入修订模式（可勾选）</span>
+          <span class="stat-label">已写入 Word 修订模式</span>
         </div>
         <div class="stat-card accent-comment">
           <span class="stat-num" id="statComment">0</span>
-          <span class="stat-label">将写入 Word 批注</span>
+          <span class="stat-label">已写入 Word 批注</span>
         </div>
         <div class="stat-card">
           <span class="stat-num" id="statTables">0</span>
@@ -149,15 +148,6 @@
           <button type="button" class="tab" data-filter="term">术语/拼音/拼写</button>
           <button type="button" class="tab" data-filter="punct">标点/间距</button>
           <button type="button" class="tab" data-filter="ref">参考文献</button>
-        </div>
-        <div class="bulk-toggle">
-          <button type="button" class="link-btn" id="btnSelectCritMajor">仅 CRITICAL+MAJOR</button>
-          <span>/</span>
-          <button type="button" class="link-btn" id="btnUncheckStyle">取消 STYLE</button>
-          <span>/</span>
-          <button type="button" class="link-btn" id="btnSelectAll">全选</button>
-          <span>/</span>
-          <button type="button" class="link-btn" id="btnSelectNone">全不选</button>
         </div>
       </div>
 
@@ -231,15 +221,15 @@
   </main>
 
   <footer class="footer">
-    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML + 全量 4,955 条知识库），无数据上传 · v2026.12.31-r20</p>
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML + 全量 4,955 条知识库），无数据上传 · v2026.12.31-r21</p>
   </footer>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="kb_data.js?v=20261231r20"></script>
-  <script src="rules.js?v=20261231r20"></script>
-  <script src="docx_engine.js?v=20261231r20"></script>
-  <script src="app.js?v=20261231r20"></script>
+  <script src="kb_data.js?v=20261231r21"></script>
+  <script src="rules.js?v=20261231r21"></script>
+  <script src="docx_engine.js?v=20261231r21"></script>
+  <script src="app.js?v=20261231r21"></script>
 </body>
 </html>
