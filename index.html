@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
-  <link rel="stylesheet" href="styles.css?v=20261230r15" />
+  <link rel="stylesheet" href="styles.css?v=20261230r16" />
 </head>
 <body>
   <header class="topbar">
@@ -131,6 +131,14 @@
         </div>
       </div>
 
+      <div class="severity-bar" id="severityBar" aria-label="按严重级别筛选（借鉴 awesome-paper-proofreading）">
+        <button type="button" class="sev-pill active" data-sev="all">全部级别</button>
+        <button type="button" class="sev-pill sev-CRITICAL" data-sev="CRITICAL">CRITICAL <strong id="sevCritical">0</strong></button>
+        <button type="button" class="sev-pill sev-MAJOR" data-sev="MAJOR">MAJOR <strong id="sevMajor">0</strong></button>
+        <button type="button" class="sev-pill sev-MINOR" data-sev="MINOR">MINOR <strong id="sevMinor">0</strong></button>
+        <button type="button" class="sev-pill sev-STYLE" data-sev="STYLE">STYLE <strong id="sevStyle">0</strong></button>
+      </div>
+
       <div class="filter-bar">
         <div class="tabs" id="filterTabs">
           <button type="button" class="tab active" data-filter="all">全部</button>
@@ -143,6 +151,10 @@
           <button type="button" class="tab" data-filter="ref">参考文献</button>
         </div>
         <div class="bulk-toggle">
+          <button type="button" class="link-btn" id="btnSelectCritMajor">仅 CRITICAL+MAJOR</button>
+          <span>/</span>
+          <button type="button" class="link-btn" id="btnUncheckStyle">取消 STYLE</button>
+          <span>/</span>
           <button type="button" class="link-btn" id="btnSelectAll">全选</button>
           <span>/</span>
           <button type="button" class="link-btn" id="btnSelectNone">全不选</button>
@@ -154,6 +166,35 @@
       <div id="emptyState" class="empty-state hidden">
         未发现符合筛选条件的项目。
       </div>
+    </section>
+
+    <section class="spec-drawer" id="kbDrawerSection">
+      <details id="kbDrawer">
+        <summary>全量标准译名与审校知识库（纯本地检索：<span id="kbTotalCount">4,955</span> 条 · 含 6 表 Excel 下载）</summary>
+        <p class="kb-summary" id="kbBreakdown">正在读取本地知识库统计…</p>
+        <div class="kb-search-row">
+          <select id="kbCategorySelect" aria-label="选择知识库分类">
+            <option value="all">全部类别</option>
+            <option value="books">古籍典籍 (Books)</option>
+            <option value="herbs">中药饮片 (Herbs)</option>
+            <option value="formulas">经典方剂 (Formulas)</option>
+            <option value="acupoints">标准经穴 (Acupoints)</option>
+            <option value="persons">历代名医与作者 (Persons)</option>
+            <option value="terms">WHO 2022 与核心术语 (Terms)</option>
+          </select>
+          <input type="search" id="kbSearchInput" placeholder="输入中文、拼音、英文、拉丁名或穴位代码检索（如：黄芪 / Shang Han Lun / ST36 / 孙思邈 / 辨证）" />
+          <a class="btn btn-ghost kb-dl" href="%E3%80%8A%E4%B8%AD%E5%8C%BB%E8%8D%AF%E6%96%87%E5%8C%96%EF%BC%88%E8%8B%B1%E6%96%87%E7%89%88%EF%BC%89%E3%80%8B%E5%85%A8%E9%87%8F%E6%A0%87%E5%87%86%E8%AF%91%E5%90%8D%E4%B8%8E%E5%AE%A1%E6%A0%A1%E7%9F%A5%E8%AF%86%E5%BA%93_CMC%E7%BC%96%E8%BE%91%E9%83%A8%E7%89%88.xlsx" download>下载全量 Excel（6表可维护）</a>
+        </div>
+        <div class="kb-table-wrap">
+          <table class="kb-table">
+            <thead>
+              <tr><th>类别</th><th>中文</th><th>规范拼音</th><th>标准英译 / 药典拉丁 / 代码</th><th>来源</th></tr>
+            </thead>
+            <tbody id="kbResults"></tbody>
+          </table>
+        </div>
+        <p class="kb-hint" id="kbResultHint"></p>
+      </details>
     </section>
 
     <section class="spec-drawer">
@@ -175,11 +216,11 @@
             <h4>英文版 <em>Chinese Medicine and Culture</em>（终稿单栏版式 + 编辑部知识库）</h4>
             <ul>
               <li>页面与版心：<code>21.59×28.57 cm</code>，<strong>全程单栏（不做双栏，彻底杜绝分节断页）</strong>；标题/作者/灰底摘要（<code>#E6E7E8</code>、<code>9 pt</code>）/正文自然连续排布；单位与 <code>ORCID</code> 位于原生首页脚注（<code>8 pt</code>）</li>
-              <li>编辑部知识库与标准译名库集成：已并入 <code>MVP规则与词表确认包</code>、<code>PAP责编审校表</code> 及基于本刊 94 篇英文已刊论文整理的 <strong>207 条标准译名库</strong>（45 部古籍 + 102 味中药 + 30 首方剂 + 30 个经穴，支持同步下载配套 Excel 表编辑扩充）</li>
+              <li>编辑部全量知识库集成：内置 <strong>4,955 条</strong> 纯本地标准知识库（<code>313</code> 部古籍 + <code>448</code> 味《中国药典》中药 + <code>215</code> 首方剂 + <code>391</code> 个 GB/T 12346-2021 经穴 + <code>181</code> 位历代名医/作者 + <code>3,407</code> 条 WHO 2022/CMC 核心术语，支持实时检索与下载 6 表 Excel 维护）</li>
               <li>字号层级：标题 <code>Arial 20 pt</code> 左对齐、中文副题名 <code>黑体 20 pt</code>、作者 <code>10.5 pt</code>、正文 <code>10 pt</code>（标题后首段顶格，后续段首行缩进 <code>10 pt</code>）、一级 <code>12 pt</code> &amp; 二级 <code>10 pt</code> 暗红 <code>#952B2C</code>、三级 <code>10 pt</code></li>
               <li>图表与 <code>Notes</code>：图/表题 <code>Arial 8 pt</code>、表格 <code>9 pt</code> 三线表；<code>Notes</code> 标题 <code>12 pt #952B2C</code>、条目 <code>10 pt</code> 顶格</li>
               <li>文末与参考文献：自动拆分软换行合并的声明段；声明标题 <code>Arial 9.5 pt #952B2C Bold</code>、正文 <code>10 pt</code> 顶格；参考文献 <code>8 pt</code> <strong>悬挂缩进 <code>18 pt</code></strong>（中文文献自动补 <code>Chinese.</code>、<code>Year;Vol(Issue):Pages.</code>、<code>et al.</code>、<code>p.</code> 等原生修订）</li>
-              <li>内容与清样标准全面校对：五类术语三语境、<strong>通用连写/小写拼音分写与全文一致性</strong>（如 <code>paozhi (炮制)</code> → <code>Pao Zhi (炮制)</code>、<code>Qing/Jiang/Fa/Zhi Banxia</code> → <code>Qing/Jiang/Fa/Zhi Ban Xia</code>）、<strong>独立倒序药典拉丁名重排</strong>（<code>Pinelliae Rhizoma</code> → <code>Rhizoma Pinelliae</code>）、倒置 <code>(tangxi, 汤洗)</code> 批注、脏腑单复数、<strong>英式→美式拼写统一</strong>（<code>standardised/liquorice/centre/analysed/judgement</code>）、重复词、标点空格、一级标题补句点（<code>1 Introduction</code> → <code>1. Introduction</code>）、标题与引文/参考文献序号交叉核对、占位符与缺作者行检查、中文文献缺 <code>(中文原题)</code> 提示及 <code>ORCID</code> 16 位校验</li>
+              <li><strong>借鉴 awesome-paper-proofreading 两阶段审校</strong>：四级严重度（<code>CRITICAL</code> / <code>MAJOR</code> / <code>MINOR</code> / <code>STYLE</code>），涵盖学术拼写纠错、<code>et al.</code> 主谓一致、确定性冠词 <code>a/an</code>、<code>i.e./e.g.</code> 补逗号、<code>-ly</code> 副词禁连字符、摘要禁引文/单段核查、缩略语首现展开、无统计检验的 <code>significantly</code>/绝对化表述提示、破折号 <code>—</code> 与 AI 套语 <code>STYLE</code> 提示、图表首引顺序与孤立图表核查、章节过渡提示及 391 穴位国际代码交叉核验</li>
             </ul>
           </div>
         </div>
@@ -188,14 +229,15 @@
   </main>
 
   <footer class="footer">
-    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML），无数据上传 · v2026.12.30-r15</p>
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML + 全量 4,955 条知识库），无数据上传 · v2026.12.30-r16</p>
   </footer>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="rules.js?v=20261230r15"></script>
-  <script src="docx_engine.js?v=20261230r15"></script>
-  <script src="app.js?v=20261230r15"></script>
+  <script src="kb_data.js?v=20261230r16"></script>
+  <script src="rules.js?v=20261230r16"></script>
+  <script src="docx_engine.js?v=20261230r16"></script>
+  <script src="app.js?v=20261230r16"></script>
 </body>
 </html>

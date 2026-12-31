@@ -1964,6 +1964,7 @@
     const learnedPinyinMap = new Map(); // lowercase merged token -> Title-Cased split pinyin
     const coveredSpansByPara = new Map(); // pIdx -> Array<[start, end]>
     const glossaryHerbCjk = new Set(Object.keys(glossary.herbs || {}));
+    const seenWhoTermHints = new Set();
     const markCovered = (pIdx, s, e) => {
       if (!coveredSpansByPara.has(pIdx)) coveredSpansByPara.set(pIdx, []);
       coveredSpansByPara.get(pIdx).push([s, e]);
@@ -2408,6 +2409,7 @@
           if (hasCJK || acuMatch[1] !== normCode || open === "（" || close === "）") {
             addIssueTracked({
               category: "term",
+              severity: "MAJOR",
               action: "revise",
               paraIdx: pIdx,
               start: parenStart,
@@ -2417,6 +2419,23 @@
               before: sn.before,
               after: sn.after,
               message: "英文刊穴位规范：正文首次出现格式为 pinyin (code)，如 Yangxi (LI5)，不带中文且代码无空格/连字符。"
+            });
+          }
+          // 经穴全量知识库代码交叉核验（391 穴：检测穴名与国际代码不匹配，如 Hegu (合谷 ST36)）
+          const acuCjk = (inner.match(/[\u4e00-\u9fff]{2,5}/) || [""])[0];
+          const gAcu = acuCjk && glossary.acupoints ? glossary.acupoints[acuCjk] : null;
+          if (gAcu && gAcu.code && normalizeAcuCode(gAcu.code) !== normCode) {
+            addIssue({
+              category: "term",
+              severity: "CRITICAL",
+              stage: "galley",
+              action: "comment",
+              paraIdx: pIdx,
+              found: `${acuCjk} ${normCode}`,
+              suggest: `${gAcu.pinyin} (${gAcu.code})`,
+              before: sn.before,
+              after: sn.after,
+              message: `穴位代码核验错误（GB/T 12346-2021）：“${acuCjk}” 的国际标准代码应为 ${gAcu.code}，当前写为 ${normCode}，请务必核对！`
             });
           }
         } else if (category === "book") {
@@ -2646,10 +2665,71 @@
             }
           }
         } else if (category === "name_or_term" && !hasYears) {
-          // 通用中医药术语/炮制饮片拼音逐字分写与首字母大写（保护 Li Shizhen / Wang Xuetai 等人名）
+          // 通用中医药术语/炮制饮片拼音逐字分写与首字母大写（先查全量知识库 persons/acupoints/terms，保护历代名医姓名）
           const cjkHead = (inner.match(/^[\u4e00-\u9fff]+/) || [""])[0];
           const cjkOnly = (inner.match(/^[\u4e00-\u9fff]+$/) || [""])[0];
           const gHerbOnly = cjkOnly && glossary.herbs ? glossary.herbs[cjkOnly] : null;
+          const gPerson = cjkHead && glossary.persons ? glossary.persons[cjkHead] : null;
+          const gAcuOnly = cjkOnly && glossary.acupoints ? glossary.acupoints[cjkOnly] : null;
+          const gWhoTerm =
+            !gPerson && !gHerbOnly && !gAcuOnly && cjkHead && glossary.terms
+              ? glossary.terms[cjkHead]
+              : null;
+
+          // A. 历代名医/作者（全量 181+ 人）：严格按 CMC Surname Givenname 规范，不按汉字数拆成三节
+          if (gPerson) {
+            const stdName = gPerson.pinyin;
+            const stdKey = normalizeKey(stdName);
+            const pTokens = cleanTerm.trim().split(/\s+/).filter(Boolean);
+            let matchedSpan = null;
+            let matchedStart = termStart;
+            for (let ti = 0; ti < pTokens.length; ti++) {
+              const cand = pTokens.slice(ti).join(" ");
+              if (normalizeKey(cand) === stdKey) {
+                matchedSpan = cand;
+                const off = cleanTerm.indexOf(cand, ti === 0 ? 0 : cleanTerm.indexOf(pTokens[ti]));
+                matchedStart = termStart + (off >= 0 ? off : 0);
+                break;
+              }
+            }
+            if (matchedSpan && matchedSpan !== stdName) {
+              const pSn = snippetAround(rawText, matchedStart, parenEnd);
+              seenTerms.set(stdKey, { category: "person", firstParaIdx: pIdx, term: stdName });
+              addIssueTracked({
+                category: "term",
+                severity: "MAJOR",
+                stage: "galley",
+                action: "revise",
+                paraIdx: pIdx,
+                start: matchedStart,
+                end: parenEnd,
+                found: rawText.slice(matchedStart, parenEnd),
+                suggest: `${stdName} (${inner.trim()})`,
+                before: pSn.before,
+                after: pSn.after,
+                message: `英文刊人名规范：“${cjkHead}” 按 CMC 规范应拼写为 “${stdName}”（姓与名两词分开，名不拆字）。`
+              });
+            }
+            continue;
+          }
+
+          // B. 经穴缺国际标准代码（391 穴）：如 Zusanli (足三里) -> Zusanli (ST36)
+          if (gAcuOnly) {
+            addIssue({
+              category: "term",
+              severity: "MAJOR",
+              stage: "galley",
+              action: "comment",
+              paraIdx: pIdx,
+              found: rawText.slice(termStart, parenEnd),
+              suggest: `${gAcuOnly.pinyin} (${gAcuOnly.code})`,
+              before: sn.before,
+              after: sn.after,
+              message: `英文刊穴位规范（GB/T 12346-2021）：穴位 “${cjkOnly}” 正文首次出现应标国际标准代码，建议写作 “${gAcuOnly.pinyin} (${gAcuOnly.code})”。`
+            });
+            continue;
+          }
+
           const termTokens = cleanTerm.trim().split(/[\s\-]+/).filter(Boolean);
           const hasHerbSuffix =
             cjkHead.length >= 2 &&
@@ -2694,6 +2774,7 @@
               if (badParen) reasons.push("使用半角圆括号且左括号前留 1 个空格");
               addIssueTracked({
                 category: "term",
+                severity: "MAJOR",
                 stage: "galley",
                 action: "revise",
                 paraIdx: pIdx,
@@ -2712,6 +2793,7 @@
           if (gHerbOnly) {
             addIssue({
               category: "term",
+              severity: "MAJOR",
               action: "comment",
               paraIdx: pIdx,
               found: rawText.slice(termStart, parenEnd),
@@ -2724,6 +2806,7 @@
             const suggest = ` (${tm[1]} ${tm[3].trim()})`;
             addIssueTracked({
               category: "term",
+              severity: "MINOR",
               action: "revise",
               paraIdx: pIdx,
               start: parenStart,
@@ -2734,6 +2817,28 @@
               after: sn.after,
               message: `英文刊术语规范：括号内中文与英译之间应使用单个空格，不加“${tm[2].trim()}”。`
             });
+          }
+
+          // C. WHO 2022 + CMC 核心术语（3,407+ 条）：全文每词最多 1 条 STYLE 标准译名参考
+          if (gWhoTerm && !seenWhoTermHints.has(cjkHead)) {
+            const authorGloss = inner
+              .replace(/^[\u4e00-\u9fff]+[\s;；,，:：、·]*/, "")
+              .trim();
+            if (!authorGloss || normTitleCompare(authorGloss) !== normTitleCompare(gWhoTerm.en)) {
+              seenWhoTermHints.add(cjkHead);
+              addIssue({
+                category: "term",
+                severity: "STYLE",
+                stage: "galley",
+                action: "comment",
+                paraIdx: pIdx,
+                found: authorGloss ? `${cjkHead} (${authorGloss})` : cjkHead,
+                suggest: `${gWhoTerm.pinyin} (${cjkHead} ${gWhoTerm.en})`,
+                before: sn.before,
+                after: sn.after,
+                message: `WHO 2022 / CMC 标准译名参考：“${cjkHead}” 标准英译为 “${gWhoTerm.en}”（拼音：${gWhoTerm.pinyin}，来源：${gWhoTerm.src || "WHO2022"}），供核对（不自动替换）。`
+              });
+            }
           }
         }
       }
@@ -3132,6 +3237,586 @@
         after: "",
         message: `正文引用了 Table ${missingTbls.join(", ")}，但未检测到对应 Table 表题。`
       });
+    }
+  }
+
+  // awesome-paper-proofreading 学术深层审校引擎（两阶段检测：CRITICAL / MAJOR / MINOR / STYLE）
+  function scanAcademicProofread(paragraphs, edition, rules, addIssue) {
+    if (edition !== "en") return;
+    const typos = rules.EN_COMMON_TYPOS || {};
+    const etAlVerbs = rules.EN_ET_AL_SINGULAR_VERBS || {};
+    const lyList = rules.EN_LY_ADVERB_WHITELIST || [];
+    const cliches = rules.EN_STYLE_CLICHES || [];
+    const lyRe = lyList.length
+      ? new RegExp(`\\b(${lyList.join("|")})-([a-z]{3,})\\b`, "gi")
+      : null;
+    const ACR_SKIP = new Set([
+      "USA", "UK", "EU", "WHO", "UNESCO", "ORCID", "DOI", "URL", "HTTP", "HTTPS",
+      "PDF", "XML", "HTML", "ISSN", "ISBN", "CNKI", "FDA", "NMPA", "NIH", "CDC",
+      "COVID", "SARS", "HIV", "AIDS", "BC", "AD", "CE", "BCE", "AM", "PM",
+      "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XIII", "XIV", "XV",
+      "CMC", "PAP", "GB", "ISO", "US", "UN", "IT", "AI", "OK", "TV", "PHD", "MD",
+      "MA", "BA", "MS", "BS", "DR", "MR", "MS", "ST", "NO", "EQ", "FIG", "TBL", "VOL",
+      "CHN", "JPN", "KOR", "VNM", "USA", "ENG", "REF", "REFS", "NOTE", "NOTES", "TABLE"
+    ]);
+    const ACU_PREFIX_RE = /^(?:LU|LI|ST|SP|HT|SI|BL|KI|KD|PC|TE|SJ|TB|GB|LR|LV|GV|DU|CV|RN)\d{1,2}$/;
+    const AN_NEEDED_RE =
+      /\b([Aa])\s+(algorithm|analysis|approach|article|author|effect|element|empirical|enzyme|error|essential|evidence|example|excerpt|experiment|extract|hour|honor|honest|idea|image|index|indicator|infant|ingredient|injury|instance|instrument|interface|intervention|issue|item|observation|occurrence|option|organ|organism|outcome|overview|uncertainty|undergraduate|update|urban|urgent)\b/g;
+    const A_NEEDED_RE =
+      /\b([Aa]n)\s+(clinical|chinese|chemical|common|comparative|complex|comprehensive|control|conventional|decoction|detailed|different|direct|dose|drug|early|formula|general|good|herbal|high|historical|important|key|large|local|low|major|medical|method|minor|modern|new|novel|patient|pharmacological|plant|potential|practical|processed|processing|proper|quality|random|raw|recent|review|safety|sample|scientific|second|short|significant|simple|single|small|specific|standard|strong|study|system|systematic|traditional|treatment|typical|useful|valid|wide)\b/g;
+    const OVERCLAIM_RE = /\b(outperforms?\s+all|superior\s+to\s+all|state-of-the-art|proves?\s+that)\b/gi;
+    const STAT_HINT_RE =
+      /\b(?:p\s*[<=>≤≥]|ci\b|confidence\s+interval|anova|t-test|chi-square|mann-whitney|wilcoxon|statistical|meta-analysis|\d+%)\b/i;
+
+    const getSupMask = (items, len) => {
+      const m = new Array(len).fill(false);
+      for (const seg of items) {
+        if (seg.kind !== "edit" || !seg.rPr) continue;
+        const va = seg.rPr.getElementsByTagNameNS(W_NS, "vertAlign")[0];
+        const val = va && (va.getAttributeNS(W_NS, "val") || va.getAttribute("w:val"));
+        if (val === "superscript") {
+          for (let i = seg.start; i < seg.end && i < len; i++) m[i] = true;
+        }
+      }
+      return m;
+    };
+    const buildQuoteMask = (text) => {
+      const m = new Array(text.length).fill(false);
+      const qRe = /"[^"\n]{1,400}"|“[^”\n]{1,400}”/g;
+      let qm;
+      while ((qm = qRe.exec(text)) !== null) {
+        for (let i = qm.index; i < qm.index + qm[0].length; i++) m[i] = true;
+      }
+      return m;
+    };
+
+    const clsCtx = { seenEnTitle: false, seenZhTitle: false, seenAbstract: false, expectAbstractBody: false, inBody: false, inNotes: false };
+    let inRefs = false;
+    let absBodyCount = 0;
+    let prevRole = "";
+    let prevParaIdx = -1;
+    const frontExpanded = new Set();
+    const frontFlagged = new Set();
+    const bodyExpanded = new Set();
+    const bodyFlagged = new Set();
+    const figCapParas = new Map();   // num -> paraIdx
+    const tblCapParas = new Map();   // num -> paraIdx
+    const figCiteOrder = [];         // { num, paraIdx }
+    const tblCiteOrder = [];
+    const seenFigCite = new Set();
+    const seenTblCite = new Set();
+    const SKIP_TYPES = new Set(["en_author", "en_affil", "en_author_meta", "zh_subtitle", "en_back_heading", "en_notes_heading"]);
+
+    paragraphs.forEach((pEl, pIdx) => {
+      const { items, rawText } = collectEditableRuns(pEl);
+      if (!rawText || !rawText.trim()) return;
+      const trimmed = rawText.trim();
+      const inTable = isInsideTableCell(pEl);
+      if (!inTable && /^References?\s*[：:.]?$/i.test(trimmed)) {
+        inRefs = true;
+        return;
+      }
+      if (inRefs) return;
+
+      const pType = inTable ? "body" : classifyEnParagraph(rawText, clsCtx);
+      if (pType === "en_abstract" || pType === "en_keywords") clsCtx.seenAbstract = true;
+      if (pType === "h1" || pType === "h2" || pType === "h3") clsCtx.inBody = true;
+      if (pType === "en_notes_heading") clsCtx.inNotes = true;
+      if (pType === "en_back_heading") clsCtx.inNotes = false;
+
+      // Heading glue check (Category D): H1 immediately followed by H2
+      if (!inTable && prevRole === "h1" && pType === "h2") {
+        addIssue({
+          category: "meta",
+          severity: "STYLE",
+          stage: "galley",
+          action: "comment",
+          paraIdx: prevParaIdx,
+          found: "一级标题后直接紧跟二级标题",
+          suggest: "补充 1–2 句引导概述",
+          before: "",
+          after: "",
+          message: "章节过渡提示（awesome-paper-proofreading Category D）：一级标题后建议先补充 1–2 句总体概述，再展开二级小节。"
+        });
+      }
+      if (!inTable) {
+        prevRole = pType;
+        prevParaIdx = pIdx;
+      }
+
+      if (SKIP_TYPES.has(pType)) return;
+      const protMask = rules.buildProtectedMask(rawText);
+      const supMask = getSupMask(items, rawText.length);
+      const quoteMask = buildQuoteMask(rawText);
+
+      // 1. Abstract 结构检查（Category G）
+      if (pType === "en_abstract") {
+        const absBodyOnly = trimmed.replace(/^(?:\[|【)?\s*Abstract\s*(?:\]|】)?\s*[:：.]?\s*/i, "").trim();
+        if (absBodyOnly.length >= 25) {
+          absBodyCount++;
+          if (absBodyCount === 2) {
+            addIssue({
+              category: "meta",
+              severity: "CRITICAL",
+              stage: "galley",
+              action: "comment",
+              paraIdx: pIdx,
+              found: "Abstract 包含多个自然段",
+              suggest: "合并为单个自然段",
+              before: absBodyOnly.slice(0, 32),
+              after: "…",
+              message: "摘要规范（awesome-paper-proofreading Category G）：英文摘要应为单个完整自然段，当前检测到多段，请合并。"
+            });
+          }
+          // 摘要内禁引文献
+          const absCiteM = rawText.match(/\[\s*\d+(?:\s*[,–-]\s*\d+)*\s*\]/);
+          const hasSupDigit = items.some((seg) => {
+            if (seg.kind !== "edit" || !seg.rPr) return false;
+            const va = seg.rPr.getElementsByTagNameNS(W_NS, "vertAlign")[0];
+            const val = va && (va.getAttributeNS(W_NS, "val") || va.getAttribute("w:val"));
+            return val === "superscript" && /^\d/.test(seg.text.trim());
+          });
+          if (absCiteM || hasSupDigit) {
+            addIssue({
+              category: "ref",
+              severity: "CRITICAL",
+              stage: "galley",
+              action: "comment",
+              paraIdx: pIdx,
+              found: absCiteM ? absCiteM[0] : "上标引文",
+              suggest: "删除摘要中的参考文献引用",
+              before: "",
+              after: "",
+              message: "摘要规范（awesome-paper-proofreading Category G）：英文摘要中不应包含参考文献引用。"
+            });
+          }
+        }
+      }
+
+      // 2. 图表题注登记 & meta-opener 检查（Category E）
+      if (pType === "en_figure_caption") {
+        const fm = trimmed.match(/^Figure\s+(\d+)/i);
+        if (fm) figCapParas.set(parseInt(fm[1], 10), pIdx);
+        if (/\b(?:This\s+figure\s+(?:shows|illustrates|depicts|presents))\b/i.test(trimmed)) {
+          addIssue({
+            category: "term",
+            severity: "MINOR",
+            stage: "galley",
+            action: "comment",
+            paraIdx: pIdx,
+            found: "This figure shows...",
+            suggest: "直接描述图内容，删去元表述开头",
+            before: "",
+            after: "",
+            message: "图题规范（awesome-paper-proofreading Category E）：图题应直接说明对象与要点，避免以 “This figure shows...” 开头。"
+          });
+        }
+      } else if (pType === "en_table_caption") {
+        const tm = trimmed.match(/^Table\s+(\d+)/i);
+        if (tm) tblCapParas.set(parseInt(tm[1], 10), pIdx);
+        if (/\b(?:This\s+table\s+(?:shows|summarizes|presents|lists))\b/i.test(trimmed)) {
+          addIssue({
+            category: "term",
+            severity: "MINOR",
+            stage: "galley",
+            action: "comment",
+            paraIdx: pIdx,
+            found: "This table shows...",
+            suggest: "直接描述表内容，删去元表述开头",
+            before: "",
+            after: "",
+            message: "表题规范（awesome-paper-proofreading Category E）：表题应直接说明对象与要点，避免以 “This table shows...” 开头。"
+          });
+        }
+      } else {
+        // 正文图表引用顺序登记
+        const fRefRe = /\b(?:Fig\.?|Figure)\s*(\d+)\b/g;
+        let fr;
+        while ((fr = fRefRe.exec(rawText)) !== null) {
+          const n = parseInt(fr[1], 10);
+          if (!seenFigCite.has(n)) {
+            seenFigCite.add(n);
+            figCiteOrder.push({ num: n, paraIdx: pIdx });
+          }
+        }
+        const tRefRe = /\bTable\.?\s*(\d+)\b/g;
+        let tr;
+        while ((tr = tRefRe.exec(rawText)) !== null) {
+          const n = parseInt(tr[1], 10);
+          if (!seenTblCite.has(n)) {
+            seenTblCite.add(n);
+            tblCiteOrder.push({ num: n, paraIdx: pIdx });
+          }
+        }
+      }
+
+      // 3. 高置信度拼写错误（CRITICAL 自动修订，Category B）
+      const wordRe = /\b([A-Za-z]{3,})\b/g;
+      let wm;
+      while ((wm = wordRe.exec(rawText)) !== null) {
+        const s = wm.index;
+        const e = s + wm[0].length;
+        if (protMask[s] || supMask[s] || quoteMask[s]) continue;
+        const w = wm[1];
+        const low = w.toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(typos, low)) continue;
+        const base = typos[low];
+        const fixed =
+          w === w.toUpperCase()
+            ? base.toUpperCase()
+            : w[0] === w[0].toUpperCase()
+            ? base[0].toUpperCase() + base.slice(1)
+            : base;
+        const sn = snippetAround(rawText, s, e);
+        addIssue({
+          category: "term",
+          severity: "CRITICAL",
+          stage: "galley",
+          action: "revise",
+          paraIdx: pIdx,
+          start: s,
+          end: e,
+          found: w,
+          suggest: fixed,
+          before: sn.before,
+          after: sn.after,
+          message: `学术拼写纠错（awesome-paper-proofreading Category B）：疑似拼写错误 “${w}” → “${fixed}”。`
+        });
+      }
+
+      // 4. et al. 后误接单数动词 & 漏句点（Categories B & F）
+      const etAlVerbRe = /\bet\s+al\.\s+([a-z]+)\b/g;
+      let evm;
+      while ((evm = etAlVerbRe.exec(rawText)) !== null) {
+        const v = evm[1];
+        if (!Object.prototype.hasOwnProperty.call(etAlVerbs, v)) continue;
+        const vStart = evm.index + evm[0].length - v.length;
+        const vEnd = vStart + v.length;
+        if (protMask[vStart] || quoteMask[vStart]) continue;
+        const sn = snippetAround(rawText, evm.index, vEnd);
+        addIssue({
+          category: "term",
+          severity: "MAJOR",
+          stage: "galley",
+          action: "revise",
+          paraIdx: pIdx,
+          start: vStart,
+          end: vEnd,
+          found: v,
+          suggest: etAlVerbs[v],
+          before: sn.before,
+          after: sn.after,
+          message: `主谓一致（awesome-paper-proofreading Category B）：“et al.” 表示多位作者，谓语动词应使用复数 “${etAlVerbs[v]}”。`
+        });
+      }
+      const etAlNoDotRe = /\bet\s+al\b(?!\.)/g;
+      let enbm;
+      while ((enbm = etAlNoDotRe.exec(rawText)) !== null) {
+        if (protMask[enbm.index] || quoteMask[enbm.index]) continue;
+        const sn = snippetAround(rawText, enbm.index, enbm.index + enbm[0].length);
+        addIssue({
+          category: "punct",
+          severity: "MINOR",
+          stage: "galley",
+          action: "revise",
+          paraIdx: pIdx,
+          start: enbm.index,
+          end: enbm.index + enbm[0].length,
+          found: enbm[0],
+          suggest: "et al.",
+          before: sn.before,
+          after: sn.after,
+          message: "学术格式规范：“et al” 后须加句点（et al.）。"
+        });
+      }
+
+      // 5. i.e. / e.g. 后缺逗号（Category F）
+      const ieEgRe = /\b(i\.e\.|e\.g\.)(\s+)(?=[A-Za-z0-9])/gi;
+      let iem;
+      while ((iem = ieEgRe.exec(rawText)) !== null) {
+        const s = iem.index;
+        const e = s + iem[1].length;
+        if (protMask[s] || quoteMask[s]) continue;
+        const sn = snippetAround(rawText, s, e + 4);
+        addIssue({
+          category: "punct",
+          severity: "MINOR",
+          stage: "galley",
+          action: "revise",
+          paraIdx: pIdx,
+          start: s,
+          end: e,
+          found: iem[1],
+          suggest: `${iem[1]},`,
+          before: sn.before,
+          after: sn.after,
+          message: `美式学术标点规范：“${iem[1]}” 后通常须加逗号（${iem[1]},）。`
+        });
+      }
+
+      // 6. 确定性冠词 a/an 纠错（Category B）
+      AN_NEEDED_RE.lastIndex = 0;
+      let anm;
+      while ((anm = AN_NEEDED_RE.exec(rawText)) !== null) {
+        const s = anm.index;
+        const e = s + anm[1].length;
+        if (protMask[s] || quoteMask[s]) continue;
+        const want = anm[1] === "A" ? "An" : "an";
+        const sn = snippetAround(rawText, s, s + anm[0].length);
+        addIssue({
+          category: "term",
+          severity: "MAJOR",
+          stage: "galley",
+          action: "revise",
+          paraIdx: pIdx,
+          start: s,
+          end: e,
+          found: anm[1],
+          suggest: want,
+          before: sn.before,
+          after: sn.after,
+          message: `冠词用法（awesome-paper-proofreading Category B）：元音音素开头词 “${anm[2]}” 前应使用 “${want}”。`
+        });
+      }
+      A_NEEDED_RE.lastIndex = 0;
+      let am;
+      while ((am = A_NEEDED_RE.exec(rawText)) !== null) {
+        const s = am.index;
+        const e = s + am[1].length;
+        if (protMask[s] || quoteMask[s]) continue;
+        const want = am[1] === "An" ? "A" : "a";
+        const sn = snippetAround(rawText, s, s + am[0].length);
+        addIssue({
+          category: "term",
+          severity: "MAJOR",
+          stage: "galley",
+          action: "revise",
+          paraIdx: pIdx,
+          start: s,
+          end: e,
+          found: am[1],
+          suggest: want,
+          before: sn.before,
+          after: sn.after,
+          message: `冠词用法（awesome-paper-proofreading Category B）：辅音音素开头词 “${am[2]}” 前应使用 “${want}”。`
+        });
+      }
+
+      // 7. -ly 副词禁接连字符（Category I Rule 2）
+      if (lyRe) {
+        lyRe.lastIndex = 0;
+        let lym;
+        while ((lym = lyRe.exec(rawText)) !== null) {
+          const hyPos = lym.index + lym[1].length;
+          if (protMask[hyPos] || quoteMask[hyPos]) continue;
+          const sn = snippetAround(rawText, lym.index, lym.index + lym[0].length);
+          addIssue({
+            category: "punct",
+            severity: "MINOR",
+            stage: "galley",
+            action: "revise",
+            paraIdx: pIdx,
+            start: hyPos,
+            end: hyPos + 1,
+            found: "-",
+            suggest: " ",
+            before: sn.before,
+            after: sn.after,
+            message: `连字符规范（awesome-paper-proofreading Category I）：“-ly” 副词修饰形容词/分词时不应加连字符（${lym[0]} → ${lym[1]} ${lym[2]}）。`
+          });
+        }
+      }
+
+      // 8. 缩写首现展开核查（摘要与正文分别统计，Categories C & G）
+      if (pType !== "en_title" && pType !== "en_keywords") {
+        const expSet = pType === "en_abstract" ? frontExpanded : bodyExpanded;
+        const flgSet = pType === "en_abstract" ? frontFlagged : bodyFlagged;
+        // 先登记本段括号内已定义的缩写，如 (HPLC)
+        const defRe = /[A-Za-z][a-z\s\-]{3,}\(([A-Z][A-Z0-9-]{1,5})\)/g;
+        let dfm;
+        while ((dfm = defRe.exec(rawText)) !== null) expSet.add(dfm[1]);
+        const acrRe = /\b([A-Z][A-Z0-9]{1,5}(?:-[A-Z0-9]{1,4})?)\b/g;
+        let acm;
+        while ((acm = acrRe.exec(rawText)) !== null) {
+          const acr = acm[1];
+          const s = acm.index;
+          if (protMask[s] || supMask[s] || quoteMask[s]) continue;
+          if ((acr.match(/[A-Z]/g) || []).length < 2) continue;
+          if (ACR_SKIP.has(acr) || ACU_PREFIX_RE.test(acr)) continue;
+          if (expSet.has(acr) || flgSet.has(acr)) continue;
+          // 若紧挨括号释义也视为已展开
+          if (/^\s*\(/.test(rawText.slice(s + acr.length, s + acr.length + 4))) {
+            expSet.add(acr);
+            continue;
+          }
+          flgSet.add(acr);
+          const sn = snippetAround(rawText, s, s + acr.length);
+          addIssue({
+            category: "term",
+            severity: "MAJOR",
+            stage: "galley",
+            action: "comment",
+            paraIdx: pIdx,
+            found: acr,
+            suggest: `首次出现给出英文全称 (${acr})`,
+            before: sn.before,
+            after: sn.after,
+            message: `缩略语规范（awesome-paper-proofreading Category C/G）：${pType === "en_abstract" ? "摘要" : "正文"}中 “${acr}” 首次出现前未检测到英文全称展开，请核对。`
+          });
+        }
+      }
+
+      // 9. 夸大表述 / 无统计检验的 "significantly"（Category C）
+      if (/\bsignificantly\b/i.test(rawText) && !STAT_HINT_RE.test(rawText) && pType !== "en_title") {
+        const sm = rawText.match(/\bsignificantly\b/i);
+        const sn = snippetAround(rawText, sm.index, sm.index + sm[0].length);
+        addIssue({
+          category: "term",
+          severity: "MAJOR",
+          stage: "galley",
+          action: "comment",
+          paraIdx: pIdx,
+          found: sm[0],
+          suggest: "substantially / markedly（或补充 P 值/统计检验）",
+          before: sn.before,
+          after: sn.after,
+          message: "科学严谨性提示（awesome-paper-proofreading Category C）：本段使用 “significantly” 但未见 P 值/置信区间等统计检验，建议补数据或改用 “substantially / markedly”。"
+        });
+      }
+      OVERCLAIM_RE.lastIndex = 0;
+      let ocm;
+      while ((ocm = OVERCLAIM_RE.exec(rawText)) !== null) {
+        if (quoteMask[ocm.index]) continue;
+        const sn = snippetAround(rawText, ocm.index, ocm.index + ocm[0].length);
+        addIssue({
+          category: "term",
+          severity: "MAJOR",
+          stage: "galley",
+          action: "comment",
+          paraIdx: pIdx,
+          found: ocm[0],
+          suggest: "改用更审慎客观的定量表述",
+          before: sn.before,
+          after: sn.after,
+          message: `科学严谨性提示（awesome-paper-proofreading Category C）：“${ocm[0]}” 属绝对化/强结论表述，请核对是否有充分证据支撑。`
+        });
+      }
+
+      // 10. 学术文风与 AI 腔提示（STYLE 批注，绝不自动替换，Categories A/B）
+      const emDashRe = /[A-Za-z0-9]\s*—\s*[A-Za-z0-9]/g;
+      let emm;
+      while ((emm = emDashRe.exec(rawText)) !== null) {
+        if (protMask[emm.index] || quoteMask[emm.index]) continue;
+        const sn = snippetAround(rawText, emm.index, emm.index + emm[0].length);
+        addIssue({
+          category: "punct",
+          severity: "STYLE",
+          stage: "galley",
+          action: "comment",
+          paraIdx: pIdx,
+          found: emm[0],
+          suggest: "改用逗号、冒号或分号",
+          before: sn.before,
+          after: sn.after,
+          message: "学术文风/AI 写作信号（awesome-paper-proofreading Category A）：检测到英文破折号 “—”，建议改为逗号、冒号或分号。"
+        });
+      }
+      for (const cl of cliches) {
+        cl.pattern.lastIndex = 0;
+        let cm;
+        while ((cm = cl.pattern.exec(rawText)) !== null) {
+          if (quoteMask[cm.index]) continue;
+          const sn = snippetAround(rawText, cm.index, cm.index + cm[0].length);
+          addIssue({
+            category: "term",
+            severity: "STYLE",
+            stage: "galley",
+            action: "comment",
+            paraIdx: pIdx,
+            found: cm[0],
+            suggest: cl.suggest,
+            before: sn.before,
+            after: sn.after,
+            message: cl.message
+          });
+        }
+      }
+      if (pType === "body" && !inTable) {
+        const conjStartRe = /(?:^|[.!?]\s+)(And|But|So)\s+[a-z]/g;
+        let csm;
+        while ((csm = conjStartRe.exec(rawText)) !== null) {
+          if (quoteMask[csm.index]) continue;
+          const sn = snippetAround(rawText, csm.index, csm.index + csm[0].length);
+          addIssue({
+            category: "term",
+            severity: "STYLE",
+            stage: "galley",
+            action: "comment",
+            paraIdx: pIdx,
+            found: csm[1],
+            suggest: "改用 Moreover / However / Therefore 或并入前句",
+            before: sn.before,
+            after: sn.after,
+            message: `正式学术语体提示（awesome-paper-proofreading Category A）：避免以并列连词 “${csm[1]}” 开启句子。`
+          });
+        }
+      }
+    });
+
+    // 11. 图表首引顺序与孤立图表核查（Category E）
+    const checkOrder = (arr, label) => {
+      let maxSeen = 0;
+      for (const it of arr) {
+        if (it.num < maxSeen) {
+          addIssue({
+            category: "meta",
+            severity: "MAJOR",
+            stage: "galley",
+            action: "comment",
+            paraIdx: it.paraIdx,
+            found: `${label} ${it.num} 出现在 ${label} ${maxSeen} 之后`,
+            suggest: "按升序调整首次引用顺序",
+            before: "",
+            after: "",
+            message: `图表引用顺序异常（awesome-paper-proofreading Category E）：正文中 ${label} ${it.num} 首次出现在 ${label} ${maxSeen} 之后，请核对编号。`
+          });
+        }
+        if (it.num > maxSeen) maxSeen = it.num;
+      }
+    };
+    checkOrder(figCiteOrder, "Fig.");
+    checkOrder(tblCiteOrder, "Table");
+    for (const [num, cpIdx] of figCapParas.entries()) {
+      if (!seenFigCite.has(num)) {
+        addIssue({
+          category: "meta",
+          severity: "CRITICAL",
+          stage: "galley",
+          action: "comment",
+          paraIdx: cpIdx,
+          found: `孤立图题：Figure ${num} 正文未引用`,
+          suggest: `在正文中补充 (Fig. ${num}) 引用`,
+          before: "",
+          after: "",
+          message: `孤立图表（awesome-paper-proofreading Category E）：检测到 Figure ${num} 图题，但正文中从未引用该图。`
+        });
+      }
+    }
+    for (const [num, cpIdx] of tblCapParas.entries()) {
+      if (!seenTblCite.has(num)) {
+        addIssue({
+          category: "meta",
+          severity: "CRITICAL",
+          stage: "galley",
+          action: "comment",
+          paraIdx: cpIdx,
+          found: `孤立表题：Table ${num} 正文未引用`,
+          suggest: `在正文中补充 (Table ${num}) 引用`,
+          before: "",
+          after: "",
+          message: `孤立图表（awesome-paper-proofreading Category E）：检测到 Table ${num} 表题，但正文中从未引用该表。`
+        });
+      }
     }
   }
 
@@ -4574,6 +5259,19 @@
       }
     }
 
+    const inferSeverity = (item) => {
+      if (item.severity) return item.severity;
+      const msg = String(item.message || "");
+      const found = String(item.found || "");
+      if (/Editorial Redline|红线提醒|孤立图表|穴位代码核验/.test(msg)) return "CRITICAL";
+      if (/连续重复单词|疑似重复用字|未检测到作者署名行|占位符残留|引文越界|ORCID 格式不正确/.test(msg)) return "CRITICAL";
+      if (/标准译名参考|药典标准译名参考|WHO 2022/.test(msg)) return "STYLE";
+      if (item.category === "punct" || /英式拼写/.test(msg)) return "MINOR";
+      if (item.category === "term" || /缺 \(中文原题\)|标题序号|缺少/.test(msg)) return "MAJOR";
+      if (/^\[/.test(found)) return "MINOR";
+      return "MINOR";
+    };
+
     const issues = [];
     const reviseDedup = new Set();
     let nextId = 1;
@@ -4584,12 +5282,14 @@
         reviseDedup.add(key);
       }
       const stage = item.stage || (item.category === "meta" ? "layout" : "galley");
+      const severity = inferSeverity(item);
       issues.push(
         Object.assign(
           {
             id: nextId++,
             enabled: true,
-            stage
+            stage,
+            severity
           },
           item
         )
@@ -4645,6 +5345,7 @@
     // 清样全面审校扫描器（标题句点与连续性/重复词/标点空格/英美拼写/引文核对/占位符）
     if (runGalley) {
       scanGalleyProofread(paragraphs, edition, rules, refEntries, hasEndnotes, addIssue);
+      scanAcademicProofread(paragraphs, edition, rules, addIssue);
     }
 
     // 参考文献核对（中文版 GB/T 7714-2025；英文版官方 11 类格式与中文文献规则）
@@ -4683,6 +5384,10 @@
 
     stats.galleyCount = issues.filter((it) => it.stage === "galley").length;
     stats.layoutCount = issues.length - stats.galleyCount;
+    stats.severityCounts = { CRITICAL: 0, MAJOR: 0, MINOR: 0, STYLE: 0 };
+    for (const it of issues) {
+      if (stats.severityCounts[it.severity] !== undefined) stats.severityCounts[it.severity]++;
+    }
 
     return { zip, stats, issues };
   }

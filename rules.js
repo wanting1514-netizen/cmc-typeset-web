@@ -348,845 +348,154 @@
   const EN_FORMULA_SUFFIX_RE =
     /\b(?:Tang|Wan|San|Yin|Gao|Jian|Dan|Pian|Fang|Ji|Lu|Jiu|Cha)\s*$/i;
 
-  // 基于本刊 94 篇英文已刊论文 +《中国药典》+ WHO/国标整理的标准译名库（207 条）
-  const EN_STANDARD_GLOSSARY = {
-    "books": {
-      "黄帝内经": {
-        "pinyin": "Huang Di Nei Jing",
-        "en": "The Yellow Emperor's Inner Classic"
-      },
-      "素问": {
-        "pinyin": "Su Wen",
-        "en": "Basic Questions"
-      },
-      "灵枢": {
-        "pinyin": "Ling Shu",
-        "en": "The Spiritual Pivot"
-      },
-      "内经": {
-        "pinyin": "Nei Jing",
-        "en": "The Inner Classic"
-      },
-      "难经": {
-        "pinyin": "Nan Jing",
-        "en": "The Classic of Difficult Issues"
-      },
-      "伤寒论": {
-        "pinyin": "Shang Han Lun",
-        "en": "Treatise on Cold Damage"
-      },
-      "金匮要略": {
-        "pinyin": "Jin Gui Yao Lue",
-        "en": "Essentials from the Golden Cabinet"
-      },
-      "神农本草经": {
-        "pinyin": "Shen Nong Ben Cao Jing",
-        "en": "The Divine Farmer's Classic of Materia Medica"
-      },
-      "本草纲目": {
-        "pinyin": "Ben Cao Gang Mu",
-        "en": "The Grand Compendium of Materia Medica"
-      },
-      "本草经集注": {
-        "pinyin": "Ben Cao Jing Ji Zhu",
-        "en": "Collective Commentaries on the Classic of Materia Medica"
-      },
-      "新修本草": {
-        "pinyin": "Xin Xiu Ben Cao",
-        "en": "Newly Revised Materia Medica"
-      },
-      "本草拾遗": {
-        "pinyin": "Ben Cao Shi Yi",
-        "en": "Supplements to Materia Medica"
-      },
-      "证类本草": {
-        "pinyin": "Zheng Lei Ben Cao",
-        "en": "Classified Materia Medica"
-      },
-      "肘后备急方": {
-        "pinyin": "Zhou Hou Bei Ji Fang",
-        "en": "Emergency Formulas to Keep up One's Sleeve"
-      },
-      "备急千金要方": {
-        "pinyin": "Bei Ji Qian Jin Yao Fang",
-        "en": "Important Formulas Worth a Thousand Gold Pieces for Emergencies"
-      },
-      "千金翼方": {
-        "pinyin": "Qian Jin Yi Fang",
-        "en": "Supplement to Important Formulas Worth a Thousand Gold Pieces"
-      },
-      "千金方": {
-        "pinyin": "Qian Jin Fang",
-        "en": "Important Formulas Worth a Thousand Gold Pieces"
-      },
-      "外台秘要": {
-        "pinyin": "Wai Tai Mi Yao",
-        "en": "Arcane Essentials from the Imperial Library"
-      },
-      "圣济总录": {
-        "pinyin": "Sheng Ji Zong Lu",
-        "en": "Comprehensive Recording of Divine Assistance"
-      },
-      "五十二病方": {
-        "pinyin": "Wu Shi Er Bing Fang",
-        "en": "Formulas for Fifty-two Diseases"
-      },
-      "脉经": {
-        "pinyin": "Mai Jing",
-        "en": "The Pulse Classic"
-      },
-      "诸病源候论": {
-        "pinyin": "Zhu Bing Yuan Hou Lun",
-        "en": "Treatise on the Origins and Manifestations of Various Diseases"
-      },
-      "针灸甲乙经": {
-        "pinyin": "Zhen Jiu Jia Yi Jing",
-        "en": "The A-B Classic of Acupuncture and Moxibustion"
-      },
-      "温病条辨": {
-        "pinyin": "Wen Bing Tiao Bian",
-        "en": "Systematized Identification of Warm Diseases"
-      },
-      "医宗金鉴": {
-        "pinyin": "Yi Zong Jin Jian",
-        "en": "Golden Mirror of the Medical Tradition"
-      },
-      "医林改错": {
-        "pinyin": "Yi Lin Gai Cuo",
-        "en": "Correction of Errors in Medical Classics"
-      },
-      "景岳全书": {
-        "pinyin": "Jing Yue Quan Shu",
-        "en": "The Complete Works of Jingyue"
-      },
-      "饮膳正要": {
-        "pinyin": "Yin Shan Zheng Yao",
-        "en": "Principles of Correct Diet"
-      },
-      "妇人大全良方": {
-        "pinyin": "Fu Ren Da Quan Liang Fang",
-        "en": "The Complete Compendium of Fine Formulas for Women"
-      },
-      "回回药方": {
-        "pinyin": "Hui Hui Yao Fang",
-        "en": "Medicinal Formulas of the Hui People"
-      },
-      "辅行诀脏腑用药法要": {
-        "pinyin": "Fu Xing Jue Zang Fu Yong Yao Fa Yao",
-        "en": "The Guideline to Use Medicines for Zang-fu"
-      },
-      "医学入门": {
-        "pinyin": "Yi Xue Ru Men",
-        "en": "Introduction to Medicine"
-      },
-      "寿世保元": {
-        "pinyin": "Shou Shi Bao Yuan",
-        "en": "Prolonging Life and Preserving the Origin"
-      },
-      "脾胃论": {
-        "pinyin": "Pi Wei Lun",
-        "en": "Treatise on the Spleen and Stomach"
-      },
-      "丹溪心法": {
-        "pinyin": "Dan Xi Xin Fa",
-        "en": "Danxi's Mastery of Medicine"
-      },
-      "类经": {
-        "pinyin": "Lei Jing",
-        "en": "Classified Classic"
-      },
-      "洗冤集录": {
-        "pinyin": "Xi Yuan Ji Lu",
-        "en": "Collected Cases of Injustice Rectified"
-      },
-      "雷公炮炙论": {
-        "pinyin": "Lei Gong Pao Zhi Lun",
-        "en": "Master Lei's Discourse on Medicinal Processing"
-      },
-      "炮炙大法": {
-        "pinyin": "Pao Zhi Da Fa",
-        "en": "Great Compendium of Medicinal Processing"
-      },
-      "本草纲目拾遗": {
-        "pinyin": "Ben Cao Gang Mu Shi Yi",
-        "en": "Supplement to The Grand Compendium of Materia Medica"
-      },
-      "温热论": {
-        "pinyin": "Wen Re Lun",
-        "en": "Treatise on Warm-Heat Diseases"
-      },
-      "临证指南医案": {
-        "pinyin": "Lin Zheng Zhi Nan Yi An",
-        "en": "Case Records as a Guide to Clinical Practice"
-      },
-      "史记": {
-        "pinyin": "Shi Ji",
-        "en": "The Records of the Grand Historian"
-      },
-      "礼记": {
-        "pinyin": "Li Ji",
-        "en": "The Book of Rites"
-      },
-      "医心方": {
-        "pinyin": "Yi Xin Fang",
-        "en": "Formulas from the Heart of Medicine"
-      }
-    },
-    "herbs": {
-      "半夏": {
-        "pinyin": "Ban Xia",
-        "latin": "Rhizoma Pinelliae"
-      },
-      "麻黄": {
-        "pinyin": "Ma Huang",
-        "latin": "Herba Ephedrae"
-      },
-      "番泻叶": {
-        "pinyin": "Fan Xie Ye",
-        "latin": "Folium Sennae"
-      },
-      "人参": {
-        "pinyin": "Ren Shen",
-        "latin": "Radix et Rhizoma Ginseng"
-      },
-      "黄芪": {
-        "pinyin": "Huang Qi",
-        "latin": "Radix Astragali"
-      },
-      "甘草": {
-        "pinyin": "Gan Cao",
-        "latin": "Radix et Rhizoma Glycyrrhizae"
-      },
-      "当归": {
-        "pinyin": "Dang Gui",
-        "latin": "Radix Angelicae Sinensis"
-      },
-      "茯苓": {
-        "pinyin": "Fu Ling",
-        "latin": "Poria"
-      },
-      "白术": {
-        "pinyin": "Bai Zhu",
-        "latin": "Rhizoma Atractylodis Macrocephalae"
-      },
-      "川芎": {
-        "pinyin": "Chuan Xiong",
-        "latin": "Rhizoma Chuanxiong"
-      },
-      "白芍": {
-        "pinyin": "Bai Shao",
-        "latin": "Radix Paeoniae Alba"
-      },
-      "赤芍": {
-        "pinyin": "Chi Shao",
-        "latin": "Radix Paeoniae Rubra"
-      },
-      "熟地黄": {
-        "pinyin": "Shu Di Huang",
-        "latin": "Radix Rehmanniae Praeparata"
-      },
-      "生地黄": {
-        "pinyin": "Sheng Di Huang",
-        "latin": "Radix Rehmanniae"
-      },
-      "黄连": {
-        "pinyin": "Huang Lian",
-        "latin": "Rhizoma Coptidis"
-      },
-      "黄芩": {
-        "pinyin": "Huang Qin",
-        "latin": "Radix Scutellariae"
-      },
-      "黄柏": {
-        "pinyin": "Huang Bai",
-        "latin": "Cortex Phellodendri Chinensis"
-      },
-      "大黄": {
-        "pinyin": "Da Huang",
-        "latin": "Radix et Rhizoma Rhei"
-      },
-      "附子": {
-        "pinyin": "Fu Zi",
-        "latin": "Radix Aconiti Lateralis Praeparata"
-      },
-      "干姜": {
-        "pinyin": "Gan Jiang",
-        "latin": "Rhizoma Zingiberis"
-      },
-      "生姜": {
-        "pinyin": "Sheng Jiang",
-        "latin": "Rhizoma Zingiberis Recens"
-      },
-      "肉桂": {
-        "pinyin": "Rou Gui",
-        "latin": "Cortex Cinnamomi"
-      },
-      "桂枝": {
-        "pinyin": "Gui Zhi",
-        "latin": "Ramulus Cinnamomi"
-      },
-      "柴胡": {
-        "pinyin": "Chai Hu",
-        "latin": "Radix Bupleuri"
-      },
-      "升麻": {
-        "pinyin": "Sheng Ma",
-        "latin": "Rhizoma Cimicifugae"
-      },
-      "葛根": {
-        "pinyin": "Ge Gen",
-        "latin": "Radix Puerariae Lobatae"
-      },
-      "陈皮": {
-        "pinyin": "Chen Pi",
-        "latin": "Pericarpium Citri Reticulatae"
-      },
-      "青皮": {
-        "pinyin": "Qing Pi",
-        "latin": "Pericarpium Citri Reticulatae Viride"
-      },
-      "枳实": {
-        "pinyin": "Zhi Shi",
-        "latin": "Fructus Aurantii Immaturus"
-      },
-      "厚朴": {
-        "pinyin": "Hou Po",
-        "latin": "Cortex Magnoliae Officinalis"
-      },
-      "苍术": {
-        "pinyin": "Cang Zhu",
-        "latin": "Rhizoma Atractylodis"
-      },
-      "藿香": {
-        "pinyin": "Huo Xiang",
-        "latin": "Herba Pogostemonis"
-      },
-      "砂仁": {
-        "pinyin": "Sha Ren",
-        "latin": "Fructus Amomi"
-      },
-      "木香": {
-        "pinyin": "Mu Xiang",
-        "latin": "Radix Aucklandiae"
-      },
-      "香附": {
-        "pinyin": "Xiang Fu",
-        "latin": "Rhizoma Cyperi"
-      },
-      "丹参": {
-        "pinyin": "Dan Shen",
-        "latin": "Radix et Rhizoma Salviae Miltiorrhizae"
-      },
-      "桃仁": {
-        "pinyin": "Tao Ren",
-        "latin": "Semen Persicae"
-      },
-      "红花": {
-        "pinyin": "Hong Hua",
-        "latin": "Flos Carthami"
-      },
-      "三七": {
-        "pinyin": "San Qi",
-        "latin": "Radix et Rhizoma Notoginseng"
-      },
-      "益母草": {
-        "pinyin": "Yi Mu Cao",
-        "latin": "Herba Leonuri"
-      },
-      "牛膝": {
-        "pinyin": "Niu Xi",
-        "latin": "Radix Achyranthis Bidentatae"
-      },
-      "郁金": {
-        "pinyin": "Yu Jin",
-        "latin": "Radix Curcumae"
-      },
-      "延胡索": {
-        "pinyin": "Yan Hu Suo",
-        "latin": "Rhizoma Corydalis"
-      },
-      "桔梗": {
-        "pinyin": "Jie Geng",
-        "latin": "Radix Platycodonis"
-      },
-      "苦杏仁": {
-        "pinyin": "Ku Xing Ren",
-        "latin": "Semen Armeniacae Amarum"
-      },
-      "川贝母": {
-        "pinyin": "Chuan Bei Mu",
-        "latin": "Bulbus Fritillariae Cirrhosae"
-      },
-      "瓜蒌": {
-        "pinyin": "Gua Lou",
-        "latin": "Fructus Trichosanthis"
-      },
-      "天南星": {
-        "pinyin": "Tian Nan Xing",
-        "latin": "Rhizoma Arisaematis"
-      },
-      "远志": {
-        "pinyin": "Yuan Zhi",
-        "latin": "Radix Polygalae"
-      },
-      "酸枣仁": {
-        "pinyin": "Suan Zao Ren",
-        "latin": "Semen Ziziphi Spinosae"
-      },
-      "朱砂": {
-        "pinyin": "Zhu Sha",
-        "latin": "Cinnabaris"
-      },
-      "麝香": {
-        "pinyin": "She Xiang",
-        "latin": "Moschus"
-      },
-      "沉香": {
-        "pinyin": "Chen Xiang",
-        "latin": "Lignum Aquilariae Resinatum"
-      },
-      "乳香": {
-        "pinyin": "Ru Xiang",
-        "latin": "Olibanum"
-      },
-      "没药": {
-        "pinyin": "Mo Yao",
-        "latin": "Myrrha"
-      },
-      "丁香": {
-        "pinyin": "Ding Xiang",
-        "latin": "Flos Caryophylli"
-      },
-      "檀香": {
-        "pinyin": "Tan Xiang",
-        "latin": "Lignum Santali Albi"
-      },
-      "冰片": {
-        "pinyin": "Bing Pian",
-        "latin": "Borneolum Syntheticum"
-      },
-      "牛黄": {
-        "pinyin": "Niu Huang",
-        "latin": "Calculus Bovis"
-      },
-      "石膏": {
-        "pinyin": "Shi Gao",
-        "latin": "Gypsum Fibrosum"
-      },
-      "知母": {
-        "pinyin": "Zhi Mu",
-        "latin": "Rhizoma Anemarrhenae"
-      },
-      "栀子": {
-        "pinyin": "Zhi Zi",
-        "latin": "Fructus Gardeniae"
-      },
-      "金银花": {
-        "pinyin": "Jin Yin Hua",
-        "latin": "Flos Lonicerae Japonicae"
-      },
-      "连翘": {
-        "pinyin": "Lian Qiao",
-        "latin": "Fructus Forsythiae"
-      },
-      "板蓝根": {
-        "pinyin": "Ban Lan Gen",
-        "latin": "Radix Isatidis"
-      },
-      "青蒿": {
-        "pinyin": "Qing Hao",
-        "latin": "Herba Artemisiae Annuae"
-      },
-      "茵陈": {
-        "pinyin": "Yin Chen",
-        "latin": "Herba Artemisiae Scopariae"
-      },
-      "泽泻": {
-        "pinyin": "Ze Xie",
-        "latin": "Rhizoma Alismatis"
-      },
-      "薏苡仁": {
-        "pinyin": "Yi Yi Ren",
-        "latin": "Semen Coicis"
-      },
-      "车前子": {
-        "pinyin": "Che Qian Zi",
-        "latin": "Semen Plantaginis"
-      },
-      "滑石": {
-        "pinyin": "Hua Shi",
-        "latin": "Talcum"
-      },
-      "山药": {
-        "pinyin": "Shan Yao",
-        "latin": "Rhizoma Dioscoreae"
-      },
-      "大枣": {
-        "pinyin": "Da Zao",
-        "latin": "Fructus Jujubae"
-      },
-      "枸杞子": {
-        "pinyin": "Gou Qi Zi",
-        "latin": "Fructus Lycii"
-      },
-      "麦冬": {
-        "pinyin": "Mai Dong",
-        "latin": "Radix Ophiopogonis"
-      },
-      "天冬": {
-        "pinyin": "Tian Dong",
-        "latin": "Radix Asparagi"
-      },
-      "玄参": {
-        "pinyin": "Xuan Shen",
-        "latin": "Radix Scrophulariae"
-      },
-      "牡丹皮": {
-        "pinyin": "Mu Dan Pi",
-        "latin": "Cortex Moutan"
-      },
-      "阿胶": {
-        "pinyin": "E Jiao",
-        "latin": "Colla Corii Asini"
-      },
-      "山楂": {
-        "pinyin": "Shan Zha",
-        "latin": "Fructus Crataegi"
-      },
-      "神曲": {
-        "pinyin": "Shen Qu",
-        "latin": "Massa Medicata Fermentata"
-      },
-      "槟榔": {
-        "pinyin": "Bing Lang",
-        "latin": "Semen Arecae"
-      },
-      "吴茱萸": {
-        "pinyin": "Wu Zhu Yu",
-        "latin": "Fructus Euodiae"
-      },
-      "细辛": {
-        "pinyin": "Xi Xin",
-        "latin": "Radix et Rhizoma Asari"
-      },
-      "防风": {
-        "pinyin": "Fang Feng",
-        "latin": "Radix Saposhnikoviae"
-      },
-      "荆芥": {
-        "pinyin": "Jing Jie",
-        "latin": "Herba Schizonepetae"
-      },
-      "薄荷": {
-        "pinyin": "Bo He",
-        "latin": "Herba Menthae"
-      },
-      "菊花": {
-        "pinyin": "Ju Hua",
-        "latin": "Flos Chrysanthemi"
-      },
-      "桑叶": {
-        "pinyin": "Sang Ye",
-        "latin": "Folium Mori"
-      },
-      "钩藤": {
-        "pinyin": "Gou Teng",
-        "latin": "Ramulus Uncariae cum Uncis"
-      },
-      "天麻": {
-        "pinyin": "Tian Ma",
-        "latin": "Rhizoma Gastrodiae"
-      },
-      "五味子": {
-        "pinyin": "Wu Wei Zi",
-        "latin": "Fructus Schisandrae Chinensis"
-      },
-      "山茱萸": {
-        "pinyin": "Shan Zhu Yu",
-        "latin": "Fructus Corni"
-      },
-      "杜仲": {
-        "pinyin": "Du Zhong",
-        "latin": "Cortex Eucommiae"
-      },
-      "淫羊藿": {
-        "pinyin": "Yin Yang Huo",
-        "latin": "Herba Epimedii"
-      },
-      "冬虫夏草": {
-        "pinyin": "Dong Chong Xia Cao",
-        "latin": "Cordyceps"
-      },
-      "鹿茸": {
-        "pinyin": "Lu Rong",
-        "latin": "Cornu Cervi Pantotrichum"
-      },
-      "土茯苓": {
-        "pinyin": "Tu Fu Ling",
-        "latin": "Rhizoma Smilacis Glabrae"
-      },
-      "益智仁": {
-        "pinyin": "Yi Zhi Ren",
-        "latin": "Fructus Alpiniae Oxyphyllae"
-      },
-      "何首乌": {
-        "pinyin": "He Shou Wu",
-        "latin": "Radix Polygoni Multiflori"
-      },
-      "艾叶": {
-        "pinyin": "Ai Ye",
-        "latin": "Folium Artemisiae Argyi"
-      },
-      "胡椒": {
-        "pinyin": "Hu Jiao",
-        "latin": "Fructus Piperis"
-      }
-    },
-    "formulas": {
-      "桂枝汤": {
-        "pinyin": "Gui Zhi Tang",
-        "en": "Cinnamon Twig Decoction"
-      },
-      "麻黄汤": {
-        "pinyin": "Ma Huang Tang",
-        "en": "Ephedra Decoction"
-      },
-      "白虎汤": {
-        "pinyin": "Bai Hu Tang",
-        "en": "White Tiger Decoction"
-      },
-      "小柴胡汤": {
-        "pinyin": "Xiao Chai Hu Tang",
-        "en": "Minor Bupleurum Decoction"
-      },
-      "四君子汤": {
-        "pinyin": "Si Jun Zi Tang",
-        "en": "Four Gentlemen Decoction"
-      },
-      "四物汤": {
-        "pinyin": "Si Wu Tang",
-        "en": "Four-Substance Decoction"
-      },
-      "六味地黄丸": {
-        "pinyin": "Liu Wei Di Huang Wan",
-        "en": "Six-Ingredient Pill with Rehmannia"
-      },
-      "补中益气汤": {
-        "pinyin": "Bu Zhong Yi Qi Tang",
-        "en": "Middle-Tonifying Qi-Boosting Decoction"
-      },
-      "逍遥散": {
-        "pinyin": "Xiao Yao San",
-        "en": "Free and Easy Wanderer Powder"
-      },
-      "归脾汤": {
-        "pinyin": "Gui Pi Tang",
-        "en": "Spleen-Restoring Decoction"
-      },
-      "血府逐瘀汤": {
-        "pinyin": "Xue Fu Zhu Yu Tang",
-        "en": "Blood Mansion Stasis-Expelling Decoction"
-      },
-      "炙甘草汤": {
-        "pinyin": "Zhi Gan Cao Tang",
-        "en": "Honey-fried Licorice Decoction"
-      },
-      "真武汤": {
-        "pinyin": "Zhen Wu Tang",
-        "en": "True Warrior Decoction"
-      },
-      "理中丸": {
-        "pinyin": "Li Zhong Wan",
-        "en": "Center-Regulating Pill"
-      },
-      "小青龙汤": {
-        "pinyin": "Xiao Qing Long Tang",
-        "en": "Minor Green-Blue Dragon Decoction"
-      },
-      "大承气汤": {
-        "pinyin": "Da Cheng Qi Tang",
-        "en": "Major Qi-Coordinating Decoction"
-      },
-      "半夏泻心汤": {
-        "pinyin": "Ban Xia Xie Xin Tang",
-        "en": "Pinellia Heart-Draining Decoction"
-      },
-      "二陈汤": {
-        "pinyin": "Er Chen Tang",
-        "en": "Two-Cured Decoction"
-      },
-      "温胆汤": {
-        "pinyin": "Wen Dan Tang",
-        "en": "Gallbladder-Warming Decoction"
-      },
-      "桑菊饮": {
-        "pinyin": "Sang Ju Yin",
-        "en": "Mulberry Leaf and Chrysanthemum Drink"
-      },
-      "银翘散": {
-        "pinyin": "Yin Qiao San",
-        "en": "Honeysuckle and Forsythia Powder"
-      },
-      "安宫牛黄丸": {
-        "pinyin": "An Gong Niu Huang Wan",
-        "en": "Peaceful Palace Bovine Bezoar Pill"
-      },
-      "天王补心丹": {
-        "pinyin": "Tian Wang Bu Xin Dan",
-        "en": "Emperor of Heaven's Special Pill to Tonify the Heart"
-      },
-      "生脉散": {
-        "pinyin": "Sheng Mai San",
-        "en": "Pulse-Engendering Powder"
-      },
-      "玉屏风散": {
-        "pinyin": "Yu Ping Feng San",
-        "en": "Jade Windscreen Powder"
-      },
-      "独活寄生汤": {
-        "pinyin": "Du Huo Ji Sheng Tang",
-        "en": "Pubescent Angelica and Taxillus Decoction"
-      },
-      "龙胆泻肝汤": {
-        "pinyin": "Long Dan Xie Gan Tang",
-        "en": "Gentiana Liver-Draining Decoction"
-      },
-      "藿香正气散": {
-        "pinyin": "Huo Xiang Zheng Qi San",
-        "en": "Agastache Qi-Rectifying Powder"
-      },
-      "参附汤": {
-        "pinyin": "Shen Fu Tang",
-        "en": "Ginseng and Aconite Decoction"
-      },
-      "黄连解毒汤": {
-        "pinyin": "Huang Lian Jie Du Tang",
-        "en": "Coptis Toxin-Resolving Decoction"
-      }
-    },
-    "acupoints": {
-      "足三里": {
-        "pinyin": "Zusanli",
-        "code": "ST36"
-      },
-      "合谷": {
-        "pinyin": "Hegu",
-        "code": "LI4"
-      },
-      "内关": {
-        "pinyin": "Neiguan",
-        "code": "PC6"
-      },
-      "三阴交": {
-        "pinyin": "Sanyinjiao",
-        "code": "SP6"
-      },
-      "百会": {
-        "pinyin": "Baihui",
-        "code": "GV20"
-      },
-      "神门": {
-        "pinyin": "Shenmen",
-        "code": "HT7"
-      },
-      "肾俞": {
-        "pinyin": "Shenshu",
-        "code": "BL23"
-      },
-      "太冲": {
-        "pinyin": "Taichong",
-        "code": "LR3"
-      },
-      "气海": {
-        "pinyin": "Qihai",
-        "code": "CV6"
-      },
-      "关元": {
-        "pinyin": "Guanyuan",
-        "code": "CV4"
-      },
-      "中脘": {
-        "pinyin": "Zhongwan",
-        "code": "CV12"
-      },
-      "风池": {
-        "pinyin": "Fengchi",
-        "code": "GB20"
-      },
-      "阳溪": {
-        "pinyin": "Yangxi",
-        "code": "LI5"
-      },
-      "膏肓": {
-        "pinyin": "Gaohuang",
-        "code": "BL43"
-      },
-      "肺俞": {
-        "pinyin": "Feishu",
-        "code": "BL13"
-      },
-      "心俞": {
-        "pinyin": "Xinshu",
-        "code": "BL15"
-      },
-      "胃俞": {
-        "pinyin": "Weishu",
-        "code": "BL21"
-      },
-      "脾俞": {
-        "pinyin": "Pishu",
-        "code": "BL20"
-      },
-      "肝俞": {
-        "pinyin": "Ganshu",
-        "code": "BL18"
-      },
-      "大椎": {
-        "pinyin": "Dazhui",
-        "code": "GV14"
-      },
-      "命门": {
-        "pinyin": "Mingmen",
-        "code": "GV4"
-      },
-      "涌泉": {
-        "pinyin": "Yongquan",
-        "code": "KI1"
-      },
-      "太溪": {
-        "pinyin": "Taixi",
-        "code": "KI3"
-      },
-      "列缺": {
-        "pinyin": "Lieque",
-        "code": "LU7"
-      },
-      "尺泽": {
-        "pinyin": "Chize",
-        "code": "LU5"
-      },
-      "曲池": {
-        "pinyin": "Quchi",
-        "code": "LI11"
-      },
-      "外关": {
-        "pinyin": "Waiguan",
-        "code": "TE5"
-      },
-      "阳陵泉": {
-        "pinyin": "Yanglingquan",
-        "code": "GB34"
-      },
-      "太阳": {
-        "pinyin": "Taiyang",
-        "code": "EX-HN5"
-      },
-      "印堂": {
-        "pinyin": "Yintang",
-        "code": "EX-HN3"
-      }
+  // 自动载入全量编辑部知识库（kb_data.js：4,955 条，浏览器通过 <script src="kb_data.js"> 注入，Node 测试自动 require）
+  if (!root.CMC_KB && typeof require === "function") {
+    try {
+      require("./kb_data.js");
+    } catch (_) {}
+  }
+
+  function buildGlossaryFromKB(kb) {
+    const out = { books: {}, herbs: {}, formulas: {}, acupoints: {}, persons: {}, terms: {}, meta: (kb && kb.meta) || {} };
+    if (!kb) return out;
+    for (const [zh, arr] of Object.entries(kb.books || {})) {
+      out.books[zh] = { pinyin: arr[0], en: arr[1], src: arr[2] || "", author: arr[3] || "" };
     }
+    for (const [zh, arr] of Object.entries(kb.herbs || {})) {
+      out.herbs[zh] = { pinyin: arr[0], latin: arr[1], src: arr[2] || "" };
+    }
+    for (const [zh, arr] of Object.entries(kb.formulas || {})) {
+      out.formulas[zh] = { pinyin: arr[0], en: arr[1], src: arr[2] || "" };
+    }
+    for (const [zh, arr] of Object.entries(kb.acupoints || {})) {
+      out.acupoints[zh] = { pinyin: arr[0], code: arr[1], src: arr[2] || "" };
+    }
+    for (const [zh, arr] of Object.entries(kb.persons || {})) {
+      out.persons[zh] = { pinyin: arr[0], era: arr[1] || "", src: arr[2] || "" };
+    }
+    for (const [zh, arr] of Object.entries(kb.terms || {})) {
+      out.terms[zh] = { pinyin: arr[0], en: arr[1], src: arr[2] || "" };
+    }
+    return out;
+  }
+
+  const EN_STANDARD_GLOSSARY = buildGlossaryFromKB(root.CMC_KB);
+
+  // awesome-paper-proofreading Category B: 高置信度学术/医学拼写错误（CRITICAL 自动修订）
+  const EN_COMMON_TYPOS = {
+    lastest: "latest",
+    recieve: "receive",
+    recieved: "received",
+    occured: "occurred",
+    occuring: "occurring",
+    seperate: "separate",
+    seperated: "separated",
+    definately: "definitely",
+    untill: "until",
+    thier: "their",
+    teh: "the",
+    achive: "achieve",
+    achived: "achieved",
+    anaylsis: "analysis",
+    anaylze: "analyze",
+    comparision: "comparison",
+    evalution: "evaluation",
+    performace: "performance",
+    algoritm: "algorithm",
+    medecine: "medicine",
+    traditonal: "traditional",
+    tradtional: "traditional",
+    clinicial: "clinical",
+    pharmacologial: "pharmacological",
+    treatement: "treatment",
+    sympton: "symptom",
+    symptons: "symptoms",
+    patinet: "patient",
+    patinets: "patients",
+    acupunture: "acupuncture",
+    moxibusion: "moxibustion",
+    decotion: "decoction",
+    presciption: "prescription",
+    meridan: "meridian",
+    effecacy: "efficacy",
+    toxicitiy: "toxicity",
+    consistant: "consistent",
+    independant: "independent",
+    refered: "referred",
+    neccessary: "necessary",
+    enviroment: "environment",
+    literture: "literature",
+    manuscipt: "manuscript",
+    pubished: "published",
+    reseach: "research",
+    developement: "development",
+    differnt: "different",
+    importnat: "important",
+    infromation: "information",
+    relevent: "relevant",
+    usefull: "useful",
+    succesful: "successful",
+    efect: "effect",
+    efects: "effects",
+    beween: "between",
+    throught: "through",
+    studys: "studies",
+    formular: "formula",
+    pharmacopeia: "pharmacopoeia",
+    idenfied: "identified",
+    charaterized: "characterized",
+    signficant: "significant",
+    signficantly: "significantly",
+    conclution: "conclusion",
+    discusion: "discussion",
+    introdution: "introduction",
+    referneces: "references"
   };
+
+  // awesome-paper-proofreading Category B: et al. 后误接第三人称单数动词（MAJOR 自动修订）
+  const EN_ET_AL_SINGULAR_VERBS = {
+    proposes: "propose", shows: "show", demonstrates: "demonstrate", suggests: "suggest",
+    reports: "report", finds: "find", describes: "describe", argues: "argue", notes: "note",
+    states: "state", presents: "present", uses: "use", employs: "employ", compares: "compare",
+    examines: "examine", investigates: "investigate", analyzes: "analyze", analyses: "analyze",
+    evaluates: "evaluate", confirms: "confirm", reveals: "reveal", indicates: "indicate",
+    concludes: "conclude", claims: "claim", observes: "observe", provides: "provide",
+    offers: "offer", introduces: "introduce", develops: "develop", applies: "apply",
+    reviews: "review", has: "have", was: "were", is: "are"
+  };
+
+  // awesome-paper-proofreading Category I Rule 2: -ly 副词白名单（禁接连字符，如 tightly-coupled -> tightly coupled）
+  const EN_LY_ADVERB_WHITELIST = [
+    "widely", "highly", "commonly", "frequently", "traditionally", "clinically", "newly",
+    "recently", "previously", "poorly", "closely", "tightly", "loosely", "strongly",
+    "weakly", "largely", "mainly", "mostly", "partially", "fully", "completely", "directly",
+    "indirectly", "locally", "globally", "rapidly", "slowly", "significantly", "substantially",
+    "markedly", "moderately", "mildly", "severely", "chronically", "acutely", "orally",
+    "topically", "systemically", "chemically", "pharmacologically", "biologically",
+    "structurally", "functionally", "statistically", "empirically", "historically",
+    "culturally", "conceptually", "theoretically", "experimentally", "scientifically",
+    "jointly", "mutually", "independently", "consistently", "extensively", "exclusively",
+    "predominantly", "primarily", "originally", "initially", "ultimately", "effectively",
+    "efficiently", "accurately", "precisely", "properly", "appropriately", "inappropriately",
+    "adequately", "insufficiently", "excessively", "potentially", "possibly", "relatively",
+    "comparatively", "increasingly", "decreasingly", "correspondingly", "respectively",
+    "commonly", "broadly", "deeply", "heavily", "lightly", "newly", "readily", "sharply"
+  ];
+
+  // awesome-paper-proofreading Category A/B: 冗余表达与 AI 腔提示（仅 STYLE 批注，绝不自动替换）
+  const EN_STYLE_CLICHES = [
+    { pattern: /\bin order to\b/gi, suggest: "to", message: "学术简洁表达：建议将 “in order to” 精简为 “to”。" },
+    { pattern: /\bdue to the fact that\b/gi, suggest: "because", message: "学术简洁表达：建议将 “due to the fact that” 精简为 “because”。" },
+    { pattern: /\bit is worth noting that\b/gi, suggest: "删除冗余过渡语", message: "学术简洁表达：“it is worth noting that” 属冗余表达，建议删除并直接陈述核心信息。" },
+    { pattern: /\bit can be seen that\b/gi, suggest: "直接陈述观察结果", message: "学术简洁表达：“it can be seen that” 属冗余表达，建议删除并直接陈述结论。" },
+    { pattern: /\bplay(?:s|ed)? a (?:crucial|vital|pivotal) role in\b/gi, suggest: "改用更具体的动词（避免 AI 腔）", message: "AI 写作腔提示：“play a crucial/vital/pivotal role in” 为高频套语，建议改用更精准的动词表达。" },
+    { pattern: /\bdelve(?:s|d|ing)? into\b/gi, suggest: "examine / analyze", message: "AI 写作腔提示：“delve into” 属典型 AI 偏好词，建议改为 “examine” 或 “analyze”。" },
+    { pattern: /\ba myriad of\b/gi, suggest: "many / diverse", message: "AI 写作腔提示：“a myriad of” 较浮夸，建议改为 “many” 或 “diverse”。" },
+    { pattern: /\btapestry of\b/gi, suggest: "改用客观学术表述", message: "AI 写作腔提示：“tapestry of” 为典型 AI 比喻套语，建议改用平实学术语言。" },
+    { pattern: /\btestament to\b/gi, suggest: "evidence of", message: "AI 写作腔提示：“testament to” 偏修辞化，建议改为 “evidence of”。" },
+    { pattern: /\bneedless to say\b/gi, suggest: "删除口语赘语", message: "学术文风提示：“needless to say” 偏口语化，建议删除。" },
+    { pattern: /\bas a matter of fact\b/gi, suggest: "删除冗余短语", message: "学术文风提示：“as a matter of fact” 属冗余短语，建议删除。" }
+  ];
 
   // 英文版中医药术语提示规则（(Note N) 位置已升级为 scanEnPunctAndCitations 自动修订）
   const EN_TERM_RULES = [
@@ -1357,6 +666,10 @@
     EN_TERM_RULES,
     EN_REDLINE_RULES,
     EN_STANDARD_GLOSSARY,
+    EN_COMMON_TYPOS,
+    EN_ET_AL_SINGULAR_VERBS,
+    EN_LY_ADVERB_WHITELIST,
+    EN_STYLE_CLICHES,
     SPECS,
     getSpec,
     buildProtectedMask,

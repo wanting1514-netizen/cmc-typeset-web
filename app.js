@@ -8,7 +8,8 @@
     arrayBuffer: null,
     issues: [],
     stats: null,
-    filter: "all"
+    filter: "all",
+    severity: "all"
   };
 
   const $ = (id) => document.getElementById(id);
@@ -47,14 +48,18 @@
   }
 
   function filteredIssues() {
-    if (state.filter === "all") return state.issues;
+    let list = state.issues;
+    if (state.severity !== "all") {
+      list = list.filter((it) => (it.severity || "MINOR") === state.severity);
+    }
+    if (state.filter === "all") return list;
     if (state.filter === "galley" || state.filter === "layout") {
-      return state.issues.filter((it) => (it.stage || (it.category === "meta" ? "layout" : "galley")) === state.filter);
+      return list.filter((it) => (it.stage || (it.category === "meta" ? "layout" : "galley")) === state.filter);
     }
     if (state.filter === "revise" || state.filter === "comment") {
-      return state.issues.filter((it) => it.action === state.filter);
+      return list.filter((it) => it.action === state.filter);
     }
-    return state.issues.filter((it) => it.category === state.filter);
+    return list.filter((it) => it.category === state.filter);
   }
 
   function updateStats() {
@@ -63,12 +68,21 @@
     const comCount = active.filter((it) => it.action === "comment").length;
     const galleyCount = state.issues.filter((it) => (it.stage || (it.category === "meta" ? "layout" : "galley")) === "galley").length;
     const layoutCount = state.issues.length - galleyCount;
+    const sev = { CRITICAL: 0, MAJOR: 0, MINOR: 0, STYLE: 0 };
+    state.issues.forEach((it) => {
+      const k = it.severity || "MINOR";
+      if (sev[k] !== undefined) sev[k]++;
+    });
     $("statTotal").textContent = state.issues.length;
     $("statRevise").textContent = revCount;
     $("statComment").textContent = comCount;
     $("statTables").textContent = state.stats ? state.stats.tableCount : 0;
     if ($("statGalley")) $("statGalley").textContent = galleyCount;
     if ($("statLayout")) $("statLayout").textContent = layoutCount;
+    if ($("sevCritical")) $("sevCritical").textContent = sev.CRITICAL;
+    if ($("sevMajor")) $("sevMajor").textContent = sev.MAJOR;
+    if ($("sevMinor")) $("sevMinor").textContent = sev.MINOR;
+    if ($("sevStyle")) $("sevStyle").textContent = sev.STYLE;
   }
 
   function renderIssues() {
@@ -89,6 +103,8 @@
         const stage = it.stage || (it.category === "meta" ? "layout" : "galley");
         const stageCls = stage === "galley" ? "badge-galley" : "badge-layout";
         const stageText = stage === "galley" ? "清样" : "版式";
+        const sev = it.severity || "MINOR";
+        const sevCls = `badge-sev-${sev}`;
         const diffHtml =
           it.action === "revise"
             ? `<div class="issue-diff">${escapeHtml(it.before)}<del>${escapeHtml(it.found)}</del><ins>${escapeHtml(it.suggest)}</ins>${escapeHtml(it.after)}</div>`
@@ -98,6 +114,8 @@
             <input type="checkbox" data-id="${it.id}" ${it.enabled ? "checked" : ""} />
             <div>
               <div class="issue-head">
+                <span class="issue-id">[#${it.id}]</span>
+                <span class="badge ${sevCls}">${sev}</span>
                 <span class="badge ${stageCls}">${stageText}</span>
                 <span class="badge ${badgeCls}">${badgeText}</span>
                 <span class="badge badge-cat">${categoryLabel(it.category)}</span>
@@ -209,7 +227,19 @@
     renderIssues();
   });
 
-  // 全选 / 全不选（仅当前筛选可见项）
+  // 严重度筛选（awesome-paper-proofreading 四级）
+  if ($("severityBar")) {
+    $("severityBar").addEventListener("click", (e) => {
+      const btn = e.target.closest(".sev-pill");
+      if (!btn) return;
+      document.querySelectorAll("#severityBar .sev-pill").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      state.severity = btn.dataset.sev;
+      renderIssues();
+    });
+  }
+
+  // 全选 / 全不选 / 仅 CRITICAL+MAJOR / 取消 STYLE
   $("btnSelectAll").addEventListener("click", () => {
     filteredIssues().forEach((it) => (it.enabled = true));
     renderIssues();
@@ -218,6 +248,88 @@
     filteredIssues().forEach((it) => (it.enabled = false));
     renderIssues();
   });
+  if ($("btnSelectCritMajor")) {
+    $("btnSelectCritMajor").addEventListener("click", () => {
+      state.issues.forEach((it) => {
+        const s = it.severity || "MINOR";
+        it.enabled = s === "CRITICAL" || s === "MAJOR";
+      });
+      renderIssues();
+      showToast("已仅勾选 CRITICAL 与 MAJOR 项");
+    });
+  }
+  if ($("btnUncheckStyle")) {
+    $("btnUncheckStyle").addEventListener("click", () => {
+      state.issues.forEach((it) => {
+        if ((it.severity || "MINOR") === "STYLE") it.enabled = false;
+      });
+      renderIssues();
+      showToast("已取消全部 STYLE 建议项");
+    });
+  }
+
+  // 全量知识库纯本地实时检索
+  (function initKbBrowser() {
+    const kb = window.CMC_KB;
+    if (!kb || !$("kbResults")) return;
+    const catNames = {
+      books: "古籍",
+      herbs: "中药",
+      formulas: "方剂",
+      acupoints: "经穴",
+      persons: "名医",
+      terms: "WHO/术语"
+    };
+    const counts = (kb.meta && kb.meta.counts) || {};
+    if ($("kbTotalCount")) $("kbTotalCount").textContent = (counts.total || 0).toLocaleString();
+    if ($("kbBreakdown")) {
+      $("kbBreakdown").textContent =
+        `古籍 ${counts.books || 0} 部 · 中药 ${counts.herbs || 0} 味 · 方剂 ${counts.formulas || 0} 首 · ` +
+        `经穴 ${counts.acupoints || 0} 个 · 名医/作者 ${counts.persons || 0} 位 · WHO 2022/CMC 术语 ${counts.terms || 0} 条` +
+        `（合计 ${counts.total || 0} 条，全部保存在浏览器本地）`;
+    }
+    const flat = [];
+    for (const cat of Object.keys(catNames)) {
+      const obj = kb[cat] || {};
+      for (const [zh, arr] of Object.entries(obj)) {
+        flat.push({
+          cat,
+          catLabel: catNames[cat],
+          zh,
+          pinyin: arr[0] || "",
+          val: arr[1] || "",
+          src: arr[2] || "",
+          extra: arr[3] || "",
+          hay: `${zh} ${arr[0] || ""} ${arr[1] || ""} ${arr[3] || ""}`.toLowerCase()
+        });
+      }
+    }
+    const renderKb = () => {
+      const cat = $("kbCategorySelect").value;
+      const q = ($("kbSearchInput").value || "").trim().toLowerCase();
+      const hits = [];
+      let totalMatched = 0;
+      for (const row of flat) {
+        if (cat !== "all" && row.cat !== cat) continue;
+        if (q && !row.hay.includes(q)) continue;
+        totalMatched++;
+        if (hits.length < 60) hits.push(row);
+      }
+      $("kbResults").innerHTML = hits
+        .map(
+          (r) =>
+            `<tr><td>${escapeHtml(r.catLabel)}</td><td><strong>${escapeHtml(r.zh)}</strong></td><td>${escapeHtml(r.pinyin)}</td><td>${escapeHtml(r.val)}${r.extra ? ` <span style="color:#665f57">(${escapeHtml(r.extra)})</span>` : ""}</td><td>${escapeHtml(r.src)}</td></tr>`
+        )
+        .join("");
+      $("kbResultHint").textContent =
+        totalMatched > 60
+          ? `共匹配 ${totalMatched.toLocaleString()} 条，仅展示前 60 条，请输入更精确的关键词缩小范围。`
+          : `共匹配 ${totalMatched.toLocaleString()} 条。`;
+    };
+    $("kbCategorySelect").addEventListener("change", renderKb);
+    $("kbSearchInput").addEventListener("input", renderKb);
+    renderKb();
+  })();
 
   // 重新检查
   $("btnReanalyze").addEventListener("click", runAnalysis);
