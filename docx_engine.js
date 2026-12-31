@@ -627,7 +627,7 @@
       });
     }
 
-    // 5. 配对检查
+    // 5. 配对检查（可确定性定位的重复/反向/冒号漏开引号直接修订，其余保留批注）
     const pairs = [
       ["“", "”", "双引号"],
       ["‘", "’", "单引号"],
@@ -635,8 +635,165 @@
       ["《", "》", "书名号"]
     ];
     for (const [openCh, closeCh, label] of pairs) {
-      const oc = text.split(openCh).length - 1;
-      const cc = text.split(closeCh).length - 1;
+      let oc = text.split(openCh).length - 1;
+      let cc = text.split(closeCh).length - 1;
+      if (oc === cc) continue;
+
+      let fixedCount = 0;
+      if (openCh === "“" && closeCh === "”") {
+        // 5a. 连续重复的同向引号（如 ““ 或 ””）直接删除多余的一个
+        const dupPositions = new Set();
+        for (let i = 1; i < text.length && oc !== cc; i++) {
+          if (text[i] === closeCh && text[i - 1] === closeCh && cc > oc) {
+            dupPositions.add(i);
+            const ctx = snippetAround(text, i, i + 1);
+            addIssue({
+              category: "punct",
+              action: "revise",
+              paraIdx: pIdx,
+              start: i,
+              end: i + 1,
+              found: closeCh,
+              suggest: "",
+              before: ctx.before,
+              after: ctx.after,
+              message: `检测到连续重复的右双引号 “${closeCh}${closeCh}”，已自动删除多余的一个。`
+            });
+            cc--;
+            fixedCount++;
+          } else if (text[i] === openCh && text[i - 1] === openCh && oc > cc) {
+            dupPositions.add(i);
+            const ctx = snippetAround(text, i, i + 1);
+            addIssue({
+              category: "punct",
+              action: "revise",
+              paraIdx: pIdx,
+              start: i,
+              end: i + 1,
+              found: openCh,
+              suggest: "",
+              before: ctx.before,
+              after: ctx.after,
+              message: `检测到连续重复的左双引号 “${openCh}${openCh}”，已自动删除多余的一个。`
+            });
+            oc--;
+            fixedCount++;
+          }
+        }
+
+        // 5b. 收集剩余引号序列，处理确定的反向引号或冒号后漏开左引号
+        const qList = [];
+        for (let i = 0; i < text.length; i++) {
+          if (dupPositions.has(i)) continue;
+          if (text[i] === openCh || text[i] === closeCh) qList.push({ pos: i, ch: text[i] });
+        }
+
+        // 若 cc - oc === 1，检查唯一的未配对右引号前是否有明确的冒号引出词（如 说：/载：/称：/云：/曰：/指出：）
+        if (cc - oc === 1) {
+          let depth = 0;
+          let unmatchedClosePos = -1;
+          for (const q of qList) {
+            if (q.ch === openCh) depth++;
+            else if (depth > 0) depth--;
+            else {
+              unmatchedClosePos = q.pos;
+              break;
+            }
+          }
+          if (unmatchedClosePos > 0) {
+            // 在上一个引号之后、unmatchedClosePos 之前寻找最后一个中文冒号 “：”
+            let searchStart = 0;
+            for (const q of qList) {
+              if (q.pos < unmatchedClosePos) searchStart = q.pos + 1;
+            }
+            const segBefore = text.slice(searchStart, unmatchedClosePos);
+            const colonRel = segBefore.lastIndexOf("：");
+            if (colonRel !== -1 && colonRel < segBefore.length - 1) {
+              const colonPos = searchStart + colonRel;
+              const prevChar = colonPos > 0 ? text[colonPos - 1] : "";
+              if (/[\u4e00-\u9fff]/.test(prevChar)) {
+                const ctx = snippetAround(text, colonPos, colonPos + 1);
+                addIssue({
+                  category: "punct",
+                  action: "revise",
+                  paraIdx: pIdx,
+                  start: colonPos,
+                  end: colonPos + 1,
+                  found: "：",
+                  suggest: "：“",
+                  before: ctx.before,
+                  after: ctx.after,
+                  message: `本段双引号少 1 个左引号，已在冒号 “：” 后自动补齐 ““” 以匹配闭合引号。`
+                });
+                oc++;
+                fixedCount++;
+              }
+            }
+          }
+        }
+
+        // 5c. 偶数失配时（如 ”甲” 或 “甲“），直接将反向引号翻正
+        if (oc !== cc && (oc + cc) % 2 === 0) {
+          if (cc > oc) {
+            let depth = 0;
+            for (let qi = 0; qi < qList.length && cc > oc; qi++) {
+              const q = qList[qi];
+              if (q.ch === openCh) {
+                depth++;
+              } else if (depth > 0) {
+                depth--;
+              } else {
+                const ctx = snippetAround(text, q.pos, q.pos + 1);
+                addIssue({
+                  category: "punct",
+                  action: "revise",
+                  paraIdx: pIdx,
+                  start: q.pos,
+                  end: q.pos + 1,
+                  found: closeCh,
+                  suggest: openCh,
+                  before: ctx.before,
+                  after: ctx.after,
+                  message: `检测到反向右双引号 “${closeCh}”，已自动修正为左双引号 “${openCh}”。`
+                });
+                oc++;
+                cc--;
+                depth++;
+                fixedCount++;
+              }
+            }
+          } else if (oc > cc) {
+            let depth = 0;
+            for (let qi = qList.length - 1; qi >= 0 && oc > cc; qi--) {
+              const q = qList[qi];
+              if (q.ch === closeCh) {
+                depth++;
+              } else if (depth > 0) {
+                depth--;
+              } else {
+                const ctx = snippetAround(text, q.pos, q.pos + 1);
+                addIssue({
+                  category: "punct",
+                  action: "revise",
+                  paraIdx: pIdx,
+                  start: q.pos,
+                  end: q.pos + 1,
+                  found: openCh,
+                  suggest: closeCh,
+                  before: ctx.before,
+                  after: ctx.after,
+                  message: `检测到未闭合的反向左双引号 “${openCh}”，已自动修正为右双引号 “${closeCh}”。`
+                });
+                cc++;
+                oc--;
+                depth++;
+                fixedCount++;
+              }
+            }
+          }
+        }
+      }
+
       if (oc !== cc) {
         addIssue({
           category: "punct",
@@ -648,7 +805,7 @@
           suggest: "检查配对闭合",
           before: text.slice(0, 32),
           after: text.length > 32 ? "…" : "",
-          message: `本段${label}数量不匹配（${openCh}${oc}个，${closeCh}${cc}个），请核对闭合位置`
+          message: `本段${label}数量不匹配（${openCh}${oc}个，${closeCh}${cc}个）${fixedCount ? `（已自动修复 ${fixedCount} 处）` : ""}，因无法唯一确定其余闭合位置，请核对`
         });
       }
     }
@@ -3903,6 +4060,14 @@
   // 清样全面审校扫描器（阶段 1）：标题句点与连续编号、重复词、标点空格、英美拼写、引文与参考文献交叉核对、占位符残留
   function scanGalleyProofread(paragraphs, edition, rules, refEntries, hasEndnotes, addIssue) {
     const CN_NUM_MAP = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+    const CN_DIGITS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+    const toCnNum = (n) => {
+      if (!n || n < 1 || n > 99) return null;
+      if (n < 10) return CN_DIGITS[n];
+      if (n === 10) return "十";
+      if (n < 20) return "十" + CN_DIGITS[n - 10];
+      return CN_DIGITS[Math.floor(n / 10)] + "十" + CN_DIGITS[n % 10];
+    };
     const parseCnNum = (str) => {
       if (!str) return null;
       if (CN_NUM_MAP[str]) return CN_NUM_MAP[str];
@@ -4274,45 +4439,95 @@
         if (role === "en_abstract" || role === "en_keywords") zhCtx.seenEnAbstract = true;
         if (role === "h1") {
           zhCtx.inBody = true;
-          const hm = trimmed.match(/^([一二三四五六七八九十]+)、/);
+          const hm = rawText.match(/^(\s*)([一二三四五六七八九十]+)(?=、)/);
           if (hm) {
-            const n = parseCnNum(hm[1]);
+            const n = parseCnNum(hm[2]);
             if (n && lastH1 > 0 && n !== lastH1 + 1) {
-              addIssue({
-                category: "meta",
-                stage: "galley",
-                action: "comment",
-                paraIdx: pIdx,
-                found: trimmed.slice(0, 32),
-                suggest: `核对一级标题序号（上一章为 ${lastH1}）`,
-                before: "",
-                after: "",
-                message: `清样标题序号检查：中文一级标题编号不连续（上一章为第 ${lastH1} 节，当前为“${hm[1]}、”），请核对。`
-              });
-            }
-            if (n) {
+              const expected = lastH1 + 1;
+              const expectedCn = toCnNum(expected);
+              const s = hm[1].length;
+              const e = s + hm[2].length;
+              const sn = snippetAround(rawText, s, e);
+              if (expectedCn) {
+                addIssue({
+                  category: "meta",
+                  stage: "galley",
+                  severity: "MAJOR",
+                  action: "revise",
+                  paraIdx: pIdx,
+                  start: s,
+                  end: e,
+                  found: hm[2],
+                  suggest: expectedCn,
+                  before: sn.before,
+                  after: sn.after,
+                  message: `清样标题序号检查：中文一级标题编号不连续（上一章为第 ${lastH1} 节），已自动修订为“${expectedCn}、”。`
+                });
+                lastH1 = expected;
+                lastH2 = 0;
+              } else {
+                addIssue({
+                  category: "meta",
+                  stage: "galley",
+                  action: "comment",
+                  paraIdx: pIdx,
+                  found: trimmed.slice(0, 32),
+                  suggest: `核对一级标题序号（上一章为 ${lastH1}）`,
+                  before: "",
+                  after: "",
+                  message: `清样标题序号检查：中文一级标题编号不连续（上一章为第 ${lastH1} 节，当前为“${hm[2]}、”），请核对。`
+                });
+                lastH1 = n;
+                lastH2 = 0;
+              }
+            } else if (n) {
               lastH1 = n;
               lastH2 = 0;
             }
           }
         } else if (role === "h2") {
-          const hm = trimmed.match(/^（([一二三四五六七八九十]+)）/);
+          const hm = rawText.match(/^(\s*（)([一二三四五六七八九十]+)(?=）)/);
           if (hm) {
-            const n = parseCnNum(hm[1]);
+            const n = parseCnNum(hm[2]);
             if (n && lastH2 > 0 && n !== lastH2 + 1) {
-              addIssue({
-                category: "meta",
-                stage: "galley",
-                action: "comment",
-                paraIdx: pIdx,
-                found: trimmed.slice(0, 32),
-                suggest: `核对二级标题序号（上一节为 ${lastH2}）`,
-                before: "",
-                after: "",
-                message: `清样标题序号检查：中文二级标题编号不连续（上一节为 ${lastH2}，当前为“（${hm[1]}）”），请核对。`
-              });
+              const expected = lastH2 + 1;
+              const expectedCn = toCnNum(expected);
+              const s = hm[1].length;
+              const e = s + hm[2].length;
+              const sn = snippetAround(rawText, s, e);
+              if (expectedCn) {
+                addIssue({
+                  category: "meta",
+                  stage: "galley",
+                  severity: "MAJOR",
+                  action: "revise",
+                  paraIdx: pIdx,
+                  start: s,
+                  end: e,
+                  found: hm[2],
+                  suggest: expectedCn,
+                  before: sn.before,
+                  after: sn.after,
+                  message: `清样标题序号检查：中文二级标题编号不连续（上一节为 ${lastH2}），已自动修订为“（${expectedCn}）”。`
+                });
+                lastH2 = expected;
+              } else {
+                addIssue({
+                  category: "meta",
+                  stage: "galley",
+                  action: "comment",
+                  paraIdx: pIdx,
+                  found: trimmed.slice(0, 32),
+                  suggest: `核对二级标题序号（上一节为 ${lastH2}）`,
+                  before: "",
+                  after: "",
+                  message: `清样标题序号检查：中文二级标题编号不连续（上一节为 ${lastH2}，当前为“（${hm[2]}）”），请核对。`
+                });
+                lastH2 = n;
+              }
+            } else if (n) {
+              lastH2 = n;
             }
-            if (n) lastH2 = n;
           }
         }
 
