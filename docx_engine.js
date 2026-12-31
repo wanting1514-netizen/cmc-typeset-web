@@ -526,6 +526,18 @@
       if (mask[i]) continue;
       const ch = text[i];
       if (hwMap[ch] && rules.neighborHasCJK(text, i, 2)) {
+        if (ch === ".") {
+          // 保护序号/单位编号后的半角小圆点（如 (1.山东...、（1. 山东...、；2.北京...、1.1.概述、1.未使用）
+          if (i > 0 && /\d/.test(text[i - 1])) {
+            let j = i - 1;
+            while (j >= 0 && /[\d.]/.test(text[j])) j--;
+            if (j < 0 || /[\s(（;；,，、:：\[【]/.test(text[j])) continue;
+          }
+          // 保护中文段落内的英文缩写句点（如 No. 2025、Vol. 5、et al.、Dr. Li、Fig. 1）
+          if (i > 0 && /[A-Za-z]/.test(text[i - 1]) && i + 1 < text.length && /[A-Za-z0-9\s]/.test(text[i + 1])) {
+            continue;
+          }
+        }
         const ctx = snippetAround(text, i, i + 1);
         addIssue({
           category: "punct",
@@ -4718,14 +4730,16 @@
         });
       }
 
-      // 7. 确定性自动修订：著者段内中文顿号“、” -> “, ”
-      const firstDotIdx = raw.indexOf(".");
-      const authorBound = firstDotIdx !== -1 ? firstDotIdx : Math.min(raw.length, 40);
-      const authorSeg = raw.slice(0, authorBound);
+      // 7. 确定性自动修订：著者段内中文顿号“、” -> “, ”（同时识别 . 与 。 / ： / 《 / [ 为著者段边界，绝不误改题名内顿号）
+      const leadM = raw.match(/^\s*(?:\[\d*\]\s*)?/);
+      const leadEnd = leadM ? leadM[0].length : 0;
+      const stopM = raw.slice(leadEnd).match(/[.。：:《\[]/);
+      const authorBound = stopM ? leadEnd + stopM.index : Math.min(raw.length, leadEnd + 30);
+      const authorSeg = raw.slice(leadEnd, authorBound);
       const dunhaoRe = /([\u4e00-\u9fff])(、)([\u4e00-\u9fff])/g;
       let dm;
       while ((dm = dunhaoRe.exec(authorSeg)) !== null) {
-        const pos = dm.index + 1;
+        const pos = leadEnd + dm.index + 1;
         pushRev(
           pos,
           pos + 1,
