@@ -522,7 +522,7 @@
       zhAuthorSizePt: 12,           // 实测 p1：黑体小四 12 pt (继承 Normal sz=24) 常规居中
       zhAffilSizePt: 12,            // 实测 p2-p3：宋体小四 12 pt (继承 Normal sz=24) 常规居中
       zhAbstractEastAsia: "宋体",
-      zhAbstractLabelSizePt: 12,    // 实测 p4：“摘要：”前导标签 宋体 12 pt (sz=24) 加粗
+      zhAbstractLabelSizePt: 10,    // 摘要标签与正文统一为宋体 10 pt (sz=20)，标签加粗、正文常规，消除字号框空白
       zhAbstractSizePt: 10,         // 实测 p4：摘要正文 宋体 10 pt (sz=20) 常规，首行缩进 2 字符
       zhMetaSizePt: 10,             // 实测 p5-p7：关键词/DOI/中图分类号 宋体 10 pt (sz=20)，首行缩进 2 字符
       enTitleSizePt: 17,            // 实测 p10：Times New Roman 17 pt (sz=34) 加粗居中

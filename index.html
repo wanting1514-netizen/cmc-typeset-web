@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
-  <link rel="stylesheet" href="styles.css?v=20261231r19" />
+  <link rel="stylesheet" href="styles.css?v=20261231r20" />
 </head>
 <body>
   <header class="topbar">
@@ -206,10 +206,10 @@
             <ul>
               <li>页面与版心：A4 单栏 <code>21.00×29.70 cm</code>，页边距上下 <code>2.20 cm</code>、左右 <code>1.40 cm</code>（对齐排版 Word 样稿）</li>
               <li>首页排版：中文题目宋体二号 <code>22 pt</code> 加粗居中，作者黑体小四 <code>12 pt</code>，单位宋体小四 <code>12 pt</code>；英文题目 <code>17 pt</code> 加粗居中，作者 <code>12 pt</code>，单位 <code>10.5 pt</code></li>
-              <li>摘要与元数据：<code>摘要：</code> 前导 <code>12 pt</code> 加粗、正文宋体 <code>10 pt</code>（首行缩进 2 字符、1.5 倍行距）；<code>关键词：</code> / <code>DOI：</code> / <code>中图分类号：</code> / <code>文献标识码：A</code> / <code>【Abstract】</code> / <code>【Keywords】</code> 均为 <code>10 pt</code></li>
+              <li>摘要与元数据：<code>摘要：</code>（含标签与正文）统一为宋体 <code>10 pt</code>（标签加粗、正文常规、首行缩进 2 字符、1.5 倍行距），支持自动合并双行摘要与<code>内容提要</code>；<code>关键词：</code> / <code>DOI：</code> / <code>中图分类号：</code> / <code>文献标识码：A</code> / <code>【Abstract】</code> / <code>【Keywords】</code> 均为 <code>10 pt</code>；缺英文摘要块时自动补入标准 5 段模板，误放文末时自动移回中文摘要后</li>
               <li>正文与标题：正文宋体五号 <code>10.5 pt</code>（<code>1.5</code> 倍行距、首行缩进 2 字符）、一级黑体 <code>12 pt</code> 加粗、二级楷体 <code>10.5 pt</code> 加粗、三级宋体 <code>10.5 pt</code></li>
               <li>文末声明（字体字号统一）：<code>作者贡献度声明</code> 与 <code>生成式人工智能使用说明</code> 标题黑体 <code>12 pt</code>、正文宋体 <code>10.5 pt</code>（首行缩进 2 字符）</li>
-              <li>首页脚注与非论文保护：仅保留 <code>[基金项目]</code> / <code>[第一作者]</code> / <code>[通信作者]</code>（宋体 <code>9 pt</code>，缩进 1 字符）；自动识别短公文/通知并避免误插论文声明与 ORCID</li>
+              <li>首页星号脚注与纯脚注转尾注：<code>[基金项目]</code> / <code>[第一作者]</code> / <code>[通信作者]</code>（宋体 <code>9 pt</code>，缩进 1 字符）强制以 <code>*</code> 号独立置顶，绝不夹在两条脚注中间；若论文仅有脚注无文末“参考文献”，自动将正文引文脚注转为文末尾注<code>参考文献</code>并从 <code>[1]</code> 重新编码（同时应用 GB/T 7714-2025 修订）；自动识别短公文/通知并避免误插论文声明与 ORCID</li>
               <li>表格与参考文献：三线表 <code>1.5 / 0.75 / 1.5 pt</code>（表头加粗、内容宋体 <code>10.5 pt</code>），参考文献标题黑体 <code>12 pt</code> / 尾注条目宋体 <code>10.5 pt</code>（GB/T 7714-2025 自动修订）</li>
             </ul>
           </div>
@@ -231,15 +231,15 @@
   </main>
 
   <footer class="footer">
-    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML + 全量 4,955 条知识库），无数据上传 · v2026.12.31-r19</p>
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML + 全量 4,955 条知识库），无数据上传 · v2026.12.31-r20</p>
   </footer>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="kb_data.js?v=20261231r19"></script>
-  <script src="rules.js?v=20261231r19"></script>
-  <script src="docx_engine.js?v=20261231r19"></script>
-  <script src="app.js?v=20261231r19"></script>
+  <script src="kb_data.js?v=20261231r20"></script>
+  <script src="rules.js?v=20261231r20"></script>
+  <script src="docx_engine.js?v=20261231r20"></script>
+  <script src="app.js?v=20261231r20"></script>
 </body>
 </html>
