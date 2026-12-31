@@ -302,6 +302,10 @@
       col.setAttributeNS(W_NS, "w:val", opts.color.replace(/^#/, ""));
       col.removeAttributeNS(W_NS, "themeColor");
       col.removeAttribute("w:themeColor");
+      col.removeAttributeNS(W_NS, "themeShade");
+      col.removeAttribute("w:themeShade");
+      col.removeAttributeNS(W_NS, "themeTint");
+      col.removeAttribute("w:themeTint");
     }
     if (typeof opts.sizePt === "number") {
       const halfPt = String(Math.round(opts.sizePt * 2));
@@ -318,7 +322,10 @@
     if (opts.keepNext) {
       getOrCreateChild(xmlDoc, pPr, "keepNext", false);
     }
-    if (opts.shading) {
+    if (opts.clearShading) {
+      const oldShd = wFirst(pPr, "shd");
+      if (oldShd) pPr.removeChild(oldShd);
+    } else if (opts.shading) {
       const shd = getOrCreateChild(xmlDoc, pPr, "shd", false);
       shd.setAttributeNS(W_NS, "w:val", "clear");
       shd.setAttributeNS(W_NS, "w:color", "auto");
@@ -5009,8 +5016,8 @@
       const checks = [
         [/\bAbstract\b/i, "Abstract", "未检测到 Abstract 标题。", false],
         [/\bKeywords?\b/i, "Keywords", "未检测到 Keywords 标题（请选用利于检索与传播的关键词）。", false],
-        [/ORCID/i, "ORCID", "首页脚注缺少第一作者与通信作者 ORCID：导出 Word 时已自动在首页脚注补入标准格式（8 pt），请作者据实填写。", true],
-        [/\bFunding\b/i, "Funding", "文末缺少 Funding 声明：导出 Word 时已自动补入标准格式（Arial 9.5 pt #952B2C / TNR 10 pt），请作者据实补全。", true],
+        [/ORCID/i, "ORCID", "缺少第一作者与通信作者 ORCID：导出 Word 时已自动在首页 Abstract 前内嵌补入标准格式（Times New Roman 12 pt 黑字），请作者据实填写。", true],
+        [/\bFunding\b/i, "Funding", "文末缺少 Funding 声明：导出 Word 时已自动补入标准格式（Times New Roman 12 pt 黑字、1.5 倍行距），请作者据实补全。", true],
         [/Ethical\s+approval/i, "Ethical approval", "文末缺少 Ethical approval：导出 Word 时已自动补入标准声明格式，请作者核对。", true],
         [/Author\s+Contributions?/i, "Author Contributions", "文末缺少 Author contributions：导出 Word 时已自动补入标准格式，请作者据实填写。", true],
         [/Declaration\s+of\s+generative\s+AI/i, "Declaration of generative AI", "文末缺少 Declaration of generative AI：导出 Word 时已自动补入标准格式，请作者据实填写。", true],
@@ -5955,20 +5962,25 @@
         // 表格单元格内文字保持紧凑，不套用正文行距或首行缩进
         if (isInsideTableCell(pEl)) {
           const isEnHdr = edition === "en" && isTableHeaderRowPara(pEl);
-          const cellFont = edition === "en" ? (spec.headingAsciiFont || "Arial") : spec.asciiFont;
-          const cellSize = edition === "en" ? (spec.tableCellSizePt || 9) : 10.5;
+          const cellFont = spec.asciiFont;
+          const cellSize = edition === "en" ? (spec.tableCellSizePt || 10.5) : 10.5;
+          const cellRunOpts = {
+            asciiFont: cellFont,
+            eastAsiaFont: "宋体",
+            sizePt: cellSize,
+            color: edition === "en" ? "000000" : undefined,
+            bold: edition === "en" ? isEnHdr : undefined
+          };
+          const cellPPr = getOrCreateChild(xmlDoc, pEl, "pPr", true);
+          setRunStyle(xmlDoc, getOrCreateChild(xmlDoc, cellPPr, "rPr", false), cellRunOpts, false);
+          sortChildrenByOrder(cellPPr, PPR_ORDER);
           const runs = wChildren(pEl, "r");
           for (const r of runs) {
             const rPr = getOrCreateChild(xmlDoc, r, "rPr", true);
-            setRunStyle(xmlDoc, rPr, {
-              asciiFont: cellFont,
-              eastAsiaFont: "宋体",
-              sizePt: cellSize,
-              bold: edition === "en" ? isEnHdr : undefined
-            });
+            setRunStyle(xmlDoc, rPr, cellRunOpts);
           }
           setParaStyle(xmlDoc, pEl, {
-            lineSpacing: edition === "en" ? 220 : 240,
+            lineSpacing: 240,
             firstLineTwips: edition === "en" ? 0 : undefined,
             firstLineChars: edition === "en" ? undefined : 0
           });
@@ -6167,206 +6179,233 @@
           switch (role) {
             case "en_title":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.titleSizePt,
-                bold: true
+                bold: true,
+                color: "000000"
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 260, spaceAfter: 80 });
+              setParaStyle(xmlDoc, pEl, { jc: "center", firstLineTwips: 0, lineSpacing: 360, spaceAfter: 120, clearShading: true });
               break;
             case "zh_subtitle":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
-                eastAsiaFont: "黑体",
+                asciiFont: spec.asciiFont,
+                eastAsiaFont: "宋体",
                 sizePt: spec.zhSubtitleSizePt,
-                bold: true
+                bold: true,
+                color: "000000"
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 260, spaceAfter: 80 });
+              setParaStyle(xmlDoc, pEl, { jc: "center", firstLineTwips: 0, lineSpacing: 360, spaceAfter: 120, clearShading: true });
               break;
             case "en_author":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.authorSizePt,
-                bold: false
+                bold: false,
+                color: "000000"
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 240, spaceAfter: 120 });
+              setParaStyle(xmlDoc, pEl, { jc: "center", firstLineTwips: 0, lineSpacing: 360, spaceAfter: 40, clearShading: true });
               break;
             case "en_affil":
             case "en_author_meta":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
-                sizePt: spec.affilSizePt
+                sizePt: spec.affilSizePt,
+                color: "000000"
               };
-              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 220 });
+              setParaStyle(xmlDoc, pEl, { jc: "left", firstLineTwips: 0, lineSpacing: 360, clearShading: true });
               break;
             case "en_abstract":
             case "en_keywords":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
-                sizePt: spec.abstractSizePt
+                sizePt: spec.abstractSizePt,
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "both",
                 firstLineTwips: 0,
-                lineSpacing: 230,
-                shading: spec.abstractShading
+                lineSpacing: 360,
+                spaceBefore: 120,
+                spaceAfter: 120,
+                clearShading: true
               });
               break;
             case "h1":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.h1SizePt,
                 bold: true,
-                color: spec.h1Color
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "left",
                 firstLineTwips: 0,
-                lineSpacing: 260,
-                spaceBefore: 200,
-                spaceAfter: 80,
-                keepNext: true
+                lineSpacing: 360,
+                spaceBefore: 240,
+                spaceAfter: 120,
+                keepNext: true,
+                clearShading: true
               });
               break;
             case "h2":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.h2SizePt,
                 bold: true,
-                color: spec.h2Color
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "left",
                 firstLineTwips: 0,
-                lineSpacing: 240,
+                lineSpacing: 360,
                 spaceBefore: 160,
-                spaceAfter: 60,
-                keepNext: true
+                spaceAfter: 80,
+                keepNext: true,
+                clearShading: true
               });
               break;
             case "h3":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.h3SizePt,
                 bold: true,
-                color: "231F20"
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "left",
                 firstLineTwips: 0,
-                lineSpacing: 240,
+                lineSpacing: 360,
                 spaceBefore: 120,
-                spaceAfter: 40,
-                keepNext: true
+                spaceAfter: 60,
+                keepNext: true,
+                clearShading: true
               });
               break;
             case "en_notes_heading":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.notesHeadingSizePt,
                 bold: true,
-                color: spec.notesHeadingColor
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "left",
                 firstLineTwips: 0,
-                lineSpacing: 260,
-                spaceBefore: 200,
-                spaceAfter: 80,
-                keepNext: true
+                lineSpacing: 360,
+                spaceBefore: 240,
+                spaceAfter: 120,
+                keepNext: true,
+                clearShading: true
               });
               break;
             case "en_back_heading":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.backHeadingSizePt,
                 bold: true,
-                color: spec.backHeadingColor
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "left",
                 firstLineTwips: 0,
-                lineSpacing: 240,
-                spaceBefore: 160,
-                spaceAfter: 60,
-                keepNext: true
+                lineSpacing: 360,
+                spaceBefore: 120,
+                spaceAfter: 40,
+                keepNext: true,
+                clearShading: true
               });
               break;
             case "en_figure_caption":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
-                sizePt: spec.captionSizePt
+                sizePt: spec.captionSizePt,
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "both",
                 firstLineTwips: 0,
-                lineSpacing: 220,
+                lineSpacing: 360,
                 spaceBefore: 60,
-                spaceAfter: 120
+                spaceAfter: 120,
+                clearShading: true
               });
               break;
             case "en_table_caption":
               runOpts = {
-                asciiFont: spec.headingAsciiFont || "Arial",
+                asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
                 sizePt: spec.captionSizePt,
                 bold: true,
-                color: spec.h1Color
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "left",
                 firstLineTwips: 0,
-                lineSpacing: 220,
+                lineSpacing: 360,
                 spaceBefore: 120,
                 spaceAfter: 60,
-                keepNext: true
+                keepNext: true,
+                clearShading: true
               });
               break;
             case "en_note_item":
               runOpts = {
                 asciiFont: spec.asciiFont,
                 eastAsiaFont: "宋体",
-                sizePt: spec.noteSizePt
+                sizePt: spec.noteSizePt,
+                color: "000000"
               };
               setParaStyle(xmlDoc, pEl, {
                 jc: "both",
-                firstLineTwips: 0,
-                lineSpacing: 240,
-                spaceAfter: 40
+                firstLineChars: 200,
+                firstLineTwips: spec.noteIndentTwips || 480,
+                sizePt: spec.noteSizePt,
+                lineSpacing: 360,
+                spaceAfter: 60,
+                clearShading: true
               });
               break;
             default:
               if (enCtx.inRefs) {
-                runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.refSizePt };
+                runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.refSizePt, color: "000000" };
                 setParaStyle(xmlDoc, pEl, {
-                  lineSpacing: 220,
+                  lineSpacing: 300,
                   jc: "both",
-                  hangingTwips: spec.refHangingTwips || 360
+                  firstLineTwips: 0,
+                  spaceAfter: 120,
+                  clearShading: true
                 });
               } else if (enCtx.inBackDecl) {
-                runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.backBodySizePt };
+                runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.backBodySizePt, color: "000000" };
                 setParaStyle(xmlDoc, pEl, {
-                  lineSpacing: 240,
+                  lineSpacing: 360,
                   jc: "both",
-                  firstLineTwips: 0
+                  firstLineTwips: 0,
+                  spaceAfter: 60,
+                  clearShading: true
                 });
               } else {
                 const isOnlyImg =
                   pEl.getElementsByTagNameNS(W_NS, "drawing").length > 0 ||
                   pEl.getElementsByTagNameNS(W_NS, "pict").length > 0;
+                runOpts = { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.bodySizePt, color: "000000" };
                 setParaStyle(xmlDoc, pEl, {
-                  lineSpacing: spec.bodyLineSpacing || 240,
+                  lineSpacing: spec.bodyLineSpacing || 360,
                   jc: isOnlyImg ? "center" : "both",
-                  firstLineTwips: isOnlyImg || enCtx.afterHeading ? 0 : (spec.bodyIndentTwips || 200)
+                  firstLineChars: isOnlyImg ? 0 : (spec.bodyIndentChars || 200),
+                  firstLineTwips: isOnlyImg ? 0 : (spec.bodyIndentTwips || 480),
+                  sizePt: spec.bodySizePt,
+                  clearShading: true
                 });
                 if (!isOnlyImg) enCtx.afterHeading = false;
               }
@@ -6408,11 +6447,10 @@
       }
       applyPageSetup(xmlDoc, body, spec);
 
-      // 英文版终稿单栏版式（不做双栏，彻底杜绝分节断页）：
-      // 1) 作者与 Abstract 之间的单位/通信作者/ORCID 迁入原生 word/footnotes.xml（Arial 8 pt）；
-      // 2) 保留原稿既有首页脚注（如 PAP_格式.docx 的 fn id="0"），统一 8 pt；
-      // 3) 若仍缺 ORCID，以原生 <w:ins> 在首页脚注补入标准占位并批注作者补全；
-      // 4) 移除任何旧版 Keywords 处分节符与空段/硬分页符，统一单栏 body/sectPr（cols=1，无 w:type）。
+      // 英文版 Word 编校标准版式（参考 clean-LI_Lan_A_LL_v7_guo_副本.docx）：
+      // 1) 作者单位 / First and Corresponding author / ORCID 全部保留在首页正文内（不再移入 footnotes.xml）；
+      // 2) 若全文/脚注/页脚均缺 ORCID，在 Abstract 前（或作者行后）以原生 <w:ins> 内嵌补入标准格式（TNR 12 pt 黑字）；
+      // 3) 移除任何旧版 Keywords 处分节符与空段/硬分页符，统一 A4 单栏 body/sectPr（cols=1，无 w:type）。
       if (edition === "en") {
         const splitAnchor = enKeywordsPara || enAbstractPara;
         const getTopPs = () => {
@@ -6424,135 +6462,73 @@
           return arr;
         };
 
-        const bodyMetaLines = [];
-        let movedBodyMetaCount = 0;
-        if (enAuthorPara && enAbstractPara) {
-          const topKids = getTopPs();
-          const aIdx = topKids.indexOf(enAuthorPara);
-          const absIdx = topKids.indexOf(enAbstractPara);
-          if (aIdx !== -1 && absIdx > aIdx + 1) {
-            const metaNodes = [];
-            const emptyBetweenNodes = [];
-            for (let k = aIdx + 1; k < absIdx; k++) {
-              const mt = getParagraphText(topKids[k]).trim();
-              if (!mt) {
-                emptyBetweenNodes.push(topKids[k]);
-                continue;
-              }
-              metaNodes.push(topKids[k]);
-              bodyMetaLines.push(mt);
-            }
-            for (const enNode of emptyBetweenNodes) {
-              if (enNode.parentNode) enNode.parentNode.removeChild(enNode);
-            }
-            for (const mn of metaNodes) {
-              if (mn.parentNode) mn.parentNode.removeChild(mn);
-              movedBodyMetaCount++;
-            }
-          }
-        }
-
-        const fnStyle = {
-          asciiFont: spec.headingAsciiFont || "Arial",
-          eastAsiaFont: "宋体",
-          sizePt: spec.footnoteSizePt || 8,
-          lineSpacing: 220
-        };
-        const anchorP = enAuthorPara || getTopPs().find((p) => getParagraphText(p).trim());
-        let fnTouched = false;
-        let fnDocRef = null;
-        let nextFnIdRef = 1;
-        if (movedBodyMetaCount > 0 && anchorP) {
-          const ensured = await ensureFootnotePart(zip);
-          fnDocRef = ensured.fnDoc;
-          nextFnIdRef = ensured.nextFnId;
-          const fnEl = wEl(fnDocRef, "footnote");
-          fnEl.setAttributeNS(W_NS, "w:id", String(nextFnIdRef++));
-          for (const line of bodyMetaLines) {
-            fnEl.appendChild(makeFootnotePara(fnDocRef, line, fnStyle, null));
-          }
-          fnDocRef.documentElement.appendChild(fnEl);
-          attachFootnoteRef(xmlDoc, anchorP, Number(fnEl.getAttributeNS(W_NS, "id")));
-          fnTouched = true;
-          if (options.comments) {
-            addCommentToParagraph(
-              xmlDoc,
-              anchorP,
-              commentId++,
-              `已将作者单位/通信作者信息（${movedBodyMetaCount} 行）移入首页脚注（8 pt，终稿单栏版式）。`,
-              commentStore
-            );
-          }
-        }
-
-        // 若全文、脚注及页脚均缺 ORCID，在首页脚注以原生 <w:ins> 自动补入标准格式
-        const bodyTxtNow = getTopPs().map(getParagraphText).join("\n");
+        const topNow = getTopPs();
+        const bodyTxtNow = topNow.map(getParagraphText).join("\n");
         const fnXmlEntry = zip.file("word/footnotes.xml");
-        if (!fnDocRef && fnXmlEntry) {
-          fnDocRef = parseXml(await fnXmlEntry.async("string"));
-        }
-        const existingFnTxt = fnDocRef ? getParagraphText(fnDocRef.documentElement) : "";
+        const existingFnTxt = fnXmlEntry ? await extractXmlText(zip, "word/footnotes.xml") : "";
         const existingFooterPaths = Object.keys(zip.files).filter((p) => /^word\/footer[^/]*\.xml$/i.test(p));
         const existingFooterTxt = (
           await Promise.all(existingFooterPaths.map((fp) => extractXmlText(zip, fp)))
         ).join("\n");
+        const anchorP = enAuthorPara || topNow.find((p) => getParagraphText(p).trim());
+
         if (!/ORCID/i.test([bodyTxtNow, existingFnTxt, existingFooterTxt].join("\n")) && anchorP) {
-          if (!fnDocRef) {
-            const ensured = await ensureFootnotePart(zip);
-            fnDocRef = ensured.fnDoc;
-            nextFnIdRef = ensured.nextFnId;
-          } else {
-            const exNotes = fnDocRef.getElementsByTagNameNS(W_NS, "footnote");
-            nextFnIdRef = 1;
-            for (let i = 0; i < exNotes.length; i++) {
-              const nid = parseInt(
-                exNotes[i].getAttributeNS(W_NS, "id") || exNotes[i].getAttribute("w:id") || "0",
-                10
+          const makeInlineMetaPara = (parts) => {
+            const p = wEl(xmlDoc, "p");
+            setParaStyle(xmlDoc, p, { jc: "left", firstLineTwips: 0, lineSpacing: 360, clearShading: true });
+            const pPr = getOrCreateChild(xmlDoc, p, "pPr", true);
+            const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
+            setRunStyle(xmlDoc, pRpr, { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: 12, color: "000000" }, false);
+            sortChildrenByOrder(pPr, PPR_ORDER);
+            for (const part of parts) {
+              const rPr = wEl(xmlDoc, "rPr");
+              setRunStyle(
+                xmlDoc,
+                rPr,
+                { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: 12, bold: Boolean(part.bold), color: "000000" },
+                false
               );
-              if (!Number.isNaN(nid) && nid >= nextFnIdRef) nextFnIdRef = nid + 1;
+              appendIns(xmlDoc, p, part.text, revIdObj.value++, author, dateIso, rPr);
             }
-          }
-          const existingFirst = findFirstContentFootnote(fnDocRef);
-          const insMeta = { revIdObj, author, dateIso };
-          if (existingFirst) {
-            const exText = getParagraphText(existingFirst);
-            const linesToAdd = /(?:First|Corresponding)\s+author/i.test(exText)
-              ? ["ORCID: [0000-0000-0000-0000]"]
-              : [
-                  "First author: [SURNAME Given], [Title], E-mail: [Please fill in]",
-                  "ORCID: [0000-0000-0000-0000]",
-                  "✉ Corresponding author: [SURNAME Given], [Title], E-mail: [Please fill in]",
-                  "ORCID: [0000-0000-0000-0000]"
-                ];
-            for (const ln of linesToAdd) existingFirst.appendChild(makeFootnotePara(fnDocRef, ln, fnStyle, insMeta));
+            return p;
+          };
+
+          const existingAuthorMetaP = topNow.find((p) =>
+            /^(?:First\s+and\s+Corresponding|First|Corresponding)\s+author\s*[：:]/i.test(getParagraphText(p).trim())
+          );
+          const toInsert = [];
+          let insertRef = enAbstractPara || anchorP.nextSibling;
+          if (existingAuthorMetaP) {
+            toInsert.push(makeInlineMetaPara([{ text: "ORCID: [0000-0000-0000-0000]" }]));
+            insertRef = existingAuthorMetaP.nextSibling;
           } else {
-            const fnEl = wEl(fnDocRef, "footnote");
-            fnEl.setAttributeNS(W_NS, "w:id", String(nextFnIdRef));
-            const linesToAdd = [
-              "1 [Department, Institution, City Postcode, Country]",
-              "First author: [SURNAME Given], [Title], E-mail: [Please fill in]",
-              "ORCID: [0000-0000-0000-0000]",
-              "✉ Corresponding author: [SURNAME Given], [Title], E-mail: [Please fill in]",
-              "ORCID: [0000-0000-0000-0000]"
-            ];
-            for (const ln of linesToAdd) fnEl.appendChild(makeFootnotePara(fnDocRef, ln, fnStyle, insMeta));
-            fnDocRef.documentElement.appendChild(fnEl);
-            attachFootnoteRef(xmlDoc, anchorP, nextFnIdRef);
+            const hasAffil = /(Department|School|University|College|Institute|Hospital|USA|China)/i.test(
+              topNow.slice(0, enAbstractPara ? topNow.indexOf(enAbstractPara) : 5).map(getParagraphText).join(" ")
+            );
+            if (!hasAffil) {
+              toInsert.push(makeInlineMetaPara([{ text: "[Department, Institution, City Postcode, Country]" }]));
+            }
+            toInsert.push(
+              makeInlineMetaPara([
+                { text: "First and Corresponding author: ", bold: true },
+                { text: "[SURNAME Given], [Title], [E-mail]" }
+              ])
+            );
+            toInsert.push(makeInlineMetaPara([{ text: "ORCID: [0000-0000-0000-0000]" }]));
           }
-          fnTouched = true;
+          for (const node of toInsert) {
+            body.insertBefore(node, insertRef);
+          }
           suppressedAutoLabels.add("ORCID");
           if (options.comments) {
             addCommentToParagraph(
               xmlDoc,
-              anchorP,
+              toInsert[toInsert.length - 1],
               commentId++,
-              "已按标准格式在首页脚注自动补入第一作者/通信作者及 ORCID（8 pt），请作者据实补全（可至 www.orcid.org 免费注册）。",
+              "已按英文 Word 编校标准在首页 Abstract 前内嵌补入作者单位/通信作者/ORCID（Times New Roman 12 pt 黑字、1.5 倍行距），请作者据实补全。",
               commentStore
             );
           }
-        }
-        if (fnTouched && fnDocRef) {
-          zip.file("word/footnotes.xml", serializeXml(fnDocRef));
         }
 
         // 清理任何段落内嵌的旧版 sectPr（确保单栏全文只有一个 body/sectPr，绝无分节断页）
@@ -7040,30 +7016,24 @@
       const enSectPr = wFirst(body, "sectPr");
       const enBefore = enRefP || enSectPr || null;
 
-      // 2.8 英文刊：若缺少声明区块，按已出版 PDF 文末统一字体字号补入（标题 Arial 9.5 pt #952B2C Bold，正文 TNR 10 pt）
+      // 2.8 英文刊：若缺少声明区块，按英文 Word 编校标准补入（Times New Roman 12 pt 纯黑字、1.5 倍行距）
       function makeEnPara(text, isHeading) {
         const p = wEl(xmlDoc, "p");
-        const runOpts = isHeading
-          ? {
-              asciiFont: spec.headingAsciiFont || spec.asciiFont,
-              eastAsiaFont: "宋体",
-              sizePt: spec.backHeadingSizePt || 9.5,
-              bold: true,
-              color: spec.backHeadingColor || "952B2C"
-            }
-          : {
-              asciiFont: spec.asciiFont,
-              eastAsiaFont: "宋体",
-              sizePt: spec.backBodySizePt || 10,
-              bold: false
-            };
+        const runOpts = {
+          asciiFont: spec.asciiFont,
+          eastAsiaFont: "宋体",
+          sizePt: isHeading ? (spec.backHeadingSizePt || 12) : (spec.backBodySizePt || 12),
+          bold: Boolean(isHeading),
+          color: "000000"
+        };
         setParaStyle(xmlDoc, p, {
-          lineSpacing: 240,
+          lineSpacing: 360,
           jc: isHeading ? "left" : "both",
           firstLineTwips: 0,
-          spaceBefore: isHeading ? 160 : 0,
-          spaceAfter: isHeading ? 60 : 40,
-          keepNext: isHeading
+          spaceBefore: isHeading ? 120 : 0,
+          spaceAfter: isHeading ? 40 : 60,
+          keepNext: isHeading,
+          clearShading: true
         });
         const pPr = getOrCreateChild(xmlDoc, p, "pPr", true);
         const pRpr = getOrCreateChild(xmlDoc, pPr, "rPr", false);
@@ -7123,7 +7093,7 @@
             xmlDoc,
             hP,
             commentId++,
-            `已按已出版 PDF 标准自动补入 ${heading} 格式（Arial 9.5 pt #952B2C / Times New Roman 10 pt），请作者据实补全。`,
+            `已按英文 Word 编校标准自动补入 ${heading} 格式（Times New Roman 12 pt 黑字、1.5 倍行距），请作者据实补全。`,
             commentStore
           );
         }
@@ -7305,11 +7275,20 @@
             const pEl = ps[pi];
             if (options.format && spec.refSizePt) {
               if (edition === "en") {
-                setParaStyle(enDoc, pEl, {
-                  lineSpacing: 220,
-                  jc: "both",
-                  hangingTwips: spec.refHangingTwips || 360
-                });
+                if (spec.refHangingTwips > 0) {
+                  setParaStyle(enDoc, pEl, {
+                    lineSpacing: 220,
+                    jc: "both",
+                    hangingTwips: spec.refHangingTwips
+                  });
+                } else {
+                  setParaStyle(enDoc, pEl, {
+                    lineSpacing: 300,
+                    jc: "both",
+                    firstLineTwips: 0,
+                    spaceAfter: 120
+                  });
+                }
               } else {
                 setParaStyle(enDoc, pEl, { lineSpacing: 260, firstLineChars: 0 });
               }
@@ -7320,7 +7299,12 @@
                 setRunStyle(
                   enDoc,
                   rPr,
-                  { asciiFont: spec.asciiFont, eastAsiaFont: "宋体", sizePt: spec.refSizePt },
+                  {
+                    asciiFont: spec.asciiFont,
+                    eastAsiaFont: "宋体",
+                    sizePt: spec.refSizePt,
+                    color: edition === "en" ? "000000" : undefined
+                  },
                   isSymbolOrEmojiRun(r)
                 );
               }

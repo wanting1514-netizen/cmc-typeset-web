@@ -550,42 +550,45 @@
       pgMar: { top: 1417, bottom: 1304, left: 1304, right: 1304, header: 851, footer: 992, gutter: 0 }
     },
     en: {
-      name: "Chinese Medicine and Culture (英文版 · 终稿单栏版式)",
+      name: "Chinese Medicine and Culture (英文版 · Word 编校标准版式)",
       asciiFont: "Times New Roman",
-      headingAsciiFont: "Arial",
+      headingAsciiFont: "Times New Roman",
       bodyEastAsia: "宋体",
-      bodySizePt: 10,          // PDF 实测 SabonLTStd-Roman 10 pt
-      bodyLineSpacing: 240,    // PDF 实测 12 pt 行距（单倍行距）
-      bodyIndentTwips: 200,    // PDF 实测后续正文段首行缩进 10 pt
-      titleSizePt: 20,         // PDF 实测 20 pt
-      titleJc: "left",
-      zhSubtitleSizePt: 20,
-      authorSizePt: 10.5,
-      affilSizePt: 8,
-      abstractSizePt: 9,
-      abstractShading: "E6E7E8", // PDF 实测 #e6e7e8
-      h1SizePt: 12,            // PDF 实测 12 pt 暗红
-      h1Color: "952B2C",
-      h2SizePt: 10,            // PDF 实测 10 pt 暗红
-      h2Color: "952B2C",
-      h3SizePt: 10,
-      notesHeadingSizePt: 12,  // PDF 实测 Notes 12 pt 暗红
-      notesHeadingColor: "952B2C",
-      noteSizePt: 10,
-      backHeadingSizePt: 9.5,  // PDF 实测 p11: HelveticaNeueLTStd-Hv 9.5 pt #952b2c
-      backHeadingColor: "952B2C",
-      backBodySizePt: 10,      // PDF 实测 p11: SabonLTStd-Roman 10 pt
-      captionSizePt: 8,        // PDF 实测 Figure/Table 8 pt
-      tableCellSizePt: 9,      // PDF 实测 Table cell 9 pt
-      refSizePt: 8,            // PDF 实测 References 8 pt
-      refHangingTwips: 360,    // PDF 实测悬挂缩进 18 pt
-      footnoteSizePt: 8,       // PDF 实测首页左下角脚注 8 pt
+      bodySizePt: 12,          // 实测参考 Word：Times New Roman 12 pt（sz=24）
+      bodyLineSpacing: 360,    // 实测参考 Word：1.5 倍行距（line=360 auto）
+      bodyIndentTwips: 480,    // 实测参考 Word：正文与 Notes 首行缩进 2 字符（480 twips）
+      bodyIndentChars: 200,
+      titleSizePt: 12,         // 实测参考 Word：12 pt 加粗居中
+      titleJc: "center",
+      zhSubtitleSizePt: 12,
+      authorSizePt: 12,
+      affilSizePt: 12,
+      abstractSizePt: 12,
+      abstractShading: null,   // 无灰底填充，纯白背景
+      h1SizePt: 12,            // 实测参考 Word：12 pt 加粗纯黑
+      h1Color: "000000",
+      h2SizePt: 12,
+      h2Color: "000000",
+      h3SizePt: 12,
+      h3Color: "000000",
+      notesHeadingSizePt: 12,
+      notesHeadingColor: "000000",
+      noteSizePt: 12,
+      noteIndentTwips: 480,
+      backHeadingSizePt: 12,
+      backHeadingColor: "000000",
+      backBodySizePt: 12,
+      captionSizePt: 12,       // 图题表题 12 pt
+      tableCellSizePt: 10.5,   // 表格内 10.5 pt 保证宽表可读
+      refSizePt: 12,           // 实测参考 Word endnotes.xml：Times New Roman 12 pt
+      refHangingTwips: 0,
+      footnoteSizePt: 10.5,
       tableTopPt: 1.25,
       tableMidPt: 0.75,
       tableBottomPt: 1.25,
-      cols: 1,                 // 终稿单栏版式（不做双栏，彻底杜绝分节断页）
-      pgSz: { w: 12240, h: 16200 }, // 21.59 x 28.57 cm
-      pgMar: { top: 1200, bottom: 1300, left: 1134, right: 1134, header: 680, footer: 720, gutter: 0 }
+      cols: 1,                 // A4 单栏 Word 编校标准版式
+      pgSz: { w: 11906, h: 16838 }, // A4 21.00 x 29.70 cm
+      pgMar: { top: 1440, bottom: 1440, left: 1797, right: 1797, header: 708, footer: 708, gutter: 0 }
     }
   };
 
