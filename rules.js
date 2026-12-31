@@ -508,46 +508,50 @@
     }
   ];
 
-  // 已出版样刊 PDF 终稿版式参数（实测自 2026 中文 21(6) 与英文 9(4) PDF；唯一内置预设）
+  // 编辑部 Word 编校标准版式参数（中文实测自《岁时与辟疫（排版）.docx》；英文实测自《clean-LI_Lan_A_LL_v7_guo_副本.docx》）
   const SPECS = {
     zh: {
-      name: "《中医药文化》（中文版 · 已出版样刊 PDF）",
+      name: "《中医药文化》（中文版 · Word 编校标准版式）",
       asciiFont: "Times New Roman",
       bodyEastAsia: "宋体",
-      bodySizePt: 10.5,        // 五号（PDF 实测 10.5 pt）
-      bodyLineSpacing: 310,    // PDF 实测行距 16.3 pt / 10.5 pt ≈ 1.55x -> 310 twips auto
-      zhTitleEastAsia: "黑体",
-      zhTitleSizePt: 28,       // PDF 实测 FZSHK 28.46 pt
+      bodySizePt: 10.5,             // 实测正文：宋体五号 10.5 pt (sz=21)
+      bodyLineSpacing: 360,         // 实测 Normal 样式：1.5 倍行距 (line=360 auto)
+      zhTitleEastAsia: "宋体",
+      zhTitleSizePt: 22,            // 实测 p0：宋体二号 22 pt (sz=44) 加粗居中
       zhAuthorEastAsia: "黑体",
-      zhAuthorSizePt: 12,
-      zhAffilSizePt: 11,
-      zhAbstractEastAsia: "楷体",
-      zhAbstractSizePt: 9,
-      zhMetaSizePt: 9,
-      enTitleSizePt: 18,       // PDF 实测 18 pt
-      enAuthorSizePt: 11,
-      enAffilSizePt: 9,
-      enAbstractSizePt: 9,
+      zhAuthorSizePt: 12,           // 实测 p1：黑体小四 12 pt (继承 Normal sz=24) 常规居中
+      zhAffilSizePt: 12,            // 实测 p2-p3：宋体小四 12 pt (继承 Normal sz=24) 常规居中
+      zhAbstractEastAsia: "宋体",
+      zhAbstractLabelSizePt: 12,    // 实测 p4：“摘要：”前导标签 宋体 12 pt (sz=24) 加粗
+      zhAbstractSizePt: 10,         // 实测 p4：摘要正文 宋体 10 pt (sz=20) 常规，首行缩进 2 字符
+      zhMetaSizePt: 10,             // 实测 p5-p7：关键词/DOI/中图分类号 宋体 10 pt (sz=20)，首行缩进 2 字符
+      enTitleSizePt: 17,            // 实测 p10：Times New Roman 17 pt (sz=34) 加粗居中
+      enAuthorSizePt: 12,           // 实测 p11：Times New Roman 12 pt (继承 Normal sz=24) 居中
+      enAffilSizePt: 10.5,          // 实测 p12-p13：Times New Roman 五号 10.5 pt (sz=21) 居中
+      enAbstractSizePt: 10,         // 实测 p14-p15：【Abstract】/【Keywords】 TNR 10 pt (sz=20)，标签加粗，首行缩进 2 字符
       h1EastAsia: "黑体",
-      h1SizePt: 12,            // PDF 实测 FZHTK 12 pt
+      h1SizePt: 12,                 // 实测 p18/style[2]：黑体小四 12 pt (sz=24) 加粗左对齐
       h2EastAsia: "楷体",
-      h2SizePt: 10.5,          // PDF 实测 FZKTK 10.5 pt
+      h2SizePt: 10.5,               // 实测 p24/style[51]：楷体五号 10.5 pt (sz=21) 加粗左对齐
       h3EastAsia: "宋体",
-      h3SizePt: 10.5,
-      captionSizePt: 9.5,
+      h3SizePt: 10.5,               // 实测 style[45]：宋体五号 10.5 pt，首行缩进 2 字符
+      tableCaptionEastAsia: "宋体",
+      figureCaptionEastAsia: "楷体",
+      captionSizePt: 10.5,          // 实测 p20：表题五号 10.5 pt (sz=21) 居中；图题楷体五号居中
+      tableCellSizePt: 10.5,        // 实测表格：宋体五号 10.5 pt (sz=21)，表头行加粗
       backHeadingEastAsia: "黑体",
-      backHeadingSizePt: 10.5, // PDF 实测 p9: FZHTK 10.5 pt
-      backBodyEastAsia: "楷体",
-      backBodySizePt: 10.5,    // PDF 实测 p9: FZKTK 10.5 pt
-      refHeadingSizePt: 11,
-      refSizePt: 9.5,
-      footnoteSizePt: 9,
-      tableTopPt: 1.25,
+      backHeadingSizePt: 12,        // 实测 p61：作者贡献度声明/GenAI标题 黑体小四 12 pt (sz=24)
+      backBodyEastAsia: "宋体",
+      backBodySizePt: 10.5,         // 实测 p62-p63：声明正文 宋体五号 10.5 pt (sz=21)，首行缩进 2 字符
+      refHeadingSizePt: 12,         // 实测 endnotes id=0 首段“参考文献”：黑体小四 12 pt (sz=24)
+      refSizePt: 10.5,              // 实测 endnotes 条目：宋体五号 10.5 pt (sz=21)
+      footnoteSizePt: 9,            // 实测 footnotes：宋体小五 9 pt (sz=18)，首行缩进 1 字符 (180 twips)
+      tableTopPt: 1.5,              // 实测 tblBorders top/bottom sz=12 (1.5 pt)
       tableMidPt: 0.75,
-      tableBottomPt: 1.25,
+      tableBottomPt: 1.5,
       cols: 1,
-      pgSz: { w: 12246, h: 16498 }, // 21.60 x 29.10 cm
-      pgMar: { top: 1417, bottom: 1304, left: 1304, right: 1304, header: 851, footer: 992, gutter: 0 }
+      pgSz: { w: 11906, h: 16838 }, // 实测 sectPr：标准 A4 (21.00 x 29.70 cm)
+      pgMar: { top: 1247, bottom: 1247, left: 794, right: 794, header: 851, footer: 992, gutter: 0 } // 上下 2.20 cm，左右 1.40 cm
     },
     en: {
       name: "Chinese Medicine and Culture (英文版 · Word 编校标准版式)",

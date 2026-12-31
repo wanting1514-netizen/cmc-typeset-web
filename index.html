@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>《中医药文化》中英文排版与校对工作台（纯本地零上传）</title>
-  <link rel="stylesheet" href="styles.css?v=20261230r18" />
+  <link rel="stylesheet" href="styles.css?v=20261231r19" />
 </head>
 <body>
   <header class="topbar">
@@ -27,12 +27,12 @@
     <section class="intro-card">
       <div class="intro-text">
         <h2>拖入 Word 稿件，<strong>先按清样标准全面审校</strong>，再一键排版导出修订稿</h2>
-        <p>两阶段工作流：<strong>① 清样审校</strong>（术语拼音全文统一、倒序拉丁名、英美拼写、重复词、标点间距、标题/引文编号、参考文献与红线）→ <strong>② 终稿单栏排版</strong>（按《中医药文化》与 <em>CMC</em> 已出版版式套用字体字号、三线表与原生修订/批注）。</p>
+        <p>两阶段工作流：<strong>① 清样审校</strong>（术语拼音全文统一、倒序拉丁名、英美拼写、重复词、标点间距、标题/引文编号、参考文献与红线）→ <strong>② 终稿单栏排版</strong>（按《中医药文化》与 <em>CMC</em> Word 编校标准版式套用字体字号、三线表与原生修订/批注）。</p>
       </div>
       <div class="edition-switch" role="radiogroup" aria-label="选择刊别">
         <button type="button" class="edition-btn active" data-edition="zh" aria-pressed="true">
           <strong>中文版</strong>
-          <span>《中医药文化》已出版 PDF 版式</span>
+          <span>《中医药文化》Word 编校标准版式（宋体五号 · 1.5 倍行距）</span>
         </button>
         <button type="button" class="edition-btn" data-edition="en" aria-pressed="false">
           <strong>英文版</strong>
@@ -57,7 +57,7 @@
         </label>
         <label class="opt-item">
           <input type="checkbox" id="optFormat" checked />
-          <span><strong>② 套用终稿单栏版式</strong>（期刊字体、字号、行距与三线表边框，中文版 1.25 / 0.75 / 1.25 pt）</span>
+          <span><strong>② 套用终稿单栏版式</strong>（期刊字体、字号、行距与三线表边框，中文 A4 宋体五号 1.5 倍行距 / 英文 A4 TNR 12 pt 1.5 倍行距）</span>
         </label>
         <label class="opt-item">
           <input type="checkbox" id="optPunct" checked />
@@ -199,17 +199,18 @@
 
     <section class="spec-drawer">
       <details>
-        <summary>查看当前内置规则摘要（已出版样刊 PDF 版式：中文版 / 英文版）</summary>
+        <summary>查看当前内置规则摘要（Word 编校标准版式：中文版 / 英文版）</summary>
         <div class="spec-columns">
           <div>
-            <h4>中文版《中医药文化》（已出版 PDF 版式）</h4>
+            <h4>中文版《中医药文化》（Word 编校标准版式）</h4>
             <ul>
-              <li>页面与版心：<code>21.60×29.10 cm</code>，单栏，题目黑体 <code>28 pt</code>、英文题目 <code>18 pt</code></li>
-              <li>摘要与元数据：<code>9 pt</code>（<code>摘 要：</code> / <code>【Abstract】</code> / <code>【Keywords】</code> / <code>文献标志码：A</code>）</li>
-              <li>正文与标题：正文宋体 <code>10.5 pt</code>、一级黑体 <code>12 pt</code>、二级楷体 <code>10.5 pt</code>、三级宋体 <code>10.5 pt</code></li>
-              <li>文末声明（字体字号统一）：<code>作者贡献度声明</code> 与 <code>生成式人工智能使用说明</code> 标题均为黑体 <code>10.5 pt</code> 加粗、正文均为楷体 <code>10.5 pt</code> 常规</li>
-              <li>首页脚注：仅保留 <code>[基金项目]</code> / <code>[第一作者]</code> / <code>[通信作者]</code>（<code>9 pt</code>），自动删除冗余长作者简介及其角标</li>
-              <li>表格与参考文献：三线表 <code>1.25 / 0.75 / 1.25 pt</code>，参考文献标题 <code>11 pt</code> / 条目 <code>9.5 pt</code>（GB/T 7714-2025 自动修订）</li>
+              <li>页面与版心：A4 单栏 <code>21.00×29.70 cm</code>，页边距上下 <code>2.20 cm</code>、左右 <code>1.40 cm</code>（对齐排版 Word 样稿）</li>
+              <li>首页排版：中文题目宋体二号 <code>22 pt</code> 加粗居中，作者黑体小四 <code>12 pt</code>，单位宋体小四 <code>12 pt</code>；英文题目 <code>17 pt</code> 加粗居中，作者 <code>12 pt</code>，单位 <code>10.5 pt</code></li>
+              <li>摘要与元数据：<code>摘要：</code> 前导 <code>12 pt</code> 加粗、正文宋体 <code>10 pt</code>（首行缩进 2 字符、1.5 倍行距）；<code>关键词：</code> / <code>DOI：</code> / <code>中图分类号：</code> / <code>文献标识码：A</code> / <code>【Abstract】</code> / <code>【Keywords】</code> 均为 <code>10 pt</code></li>
+              <li>正文与标题：正文宋体五号 <code>10.5 pt</code>（<code>1.5</code> 倍行距、首行缩进 2 字符）、一级黑体 <code>12 pt</code> 加粗、二级楷体 <code>10.5 pt</code> 加粗、三级宋体 <code>10.5 pt</code></li>
+              <li>文末声明（字体字号统一）：<code>作者贡献度声明</code> 与 <code>生成式人工智能使用说明</code> 标题黑体 <code>12 pt</code>、正文宋体 <code>10.5 pt</code>（首行缩进 2 字符）</li>
+              <li>首页脚注与非论文保护：仅保留 <code>[基金项目]</code> / <code>[第一作者]</code> / <code>[通信作者]</code>（宋体 <code>9 pt</code>，缩进 1 字符）；自动识别短公文/通知并避免误插论文声明与 ORCID</li>
+              <li>表格与参考文献：三线表 <code>1.5 / 0.75 / 1.5 pt</code>（表头加粗、内容宋体 <code>10.5 pt</code>），参考文献标题黑体 <code>12 pt</code> / 尾注条目宋体 <code>10.5 pt</code>（GB/T 7714-2025 自动修订）</li>
             </ul>
           </div>
           <div>
@@ -230,15 +231,15 @@
   </main>
 
   <footer class="footer">
-    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML + 全量 4,955 条知识库），无数据上传 · v2026.12.30-r18</p>
+    <p>《中医药文化》编辑部内部辅助工具 · 纯浏览器本地处理（JSZip + OOXML + 全量 4,955 条知识库），无数据上传 · v2026.12.31-r19</p>
   </footer>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="vendor/jszip.min.js"></script>
-  <script src="kb_data.js?v=20261230r18"></script>
-  <script src="rules.js?v=20261230r18"></script>
-  <script src="docx_engine.js?v=20261230r18"></script>
-  <script src="app.js?v=20261230r18"></script>
+  <script src="kb_data.js?v=20261231r19"></script>
+  <script src="rules.js?v=20261231r19"></script>
+  <script src="docx_engine.js?v=20261231r19"></script>
+  <script src="app.js?v=20261231r19"></script>
 </body>
 </html>
